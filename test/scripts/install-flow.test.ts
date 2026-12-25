@@ -48,9 +48,9 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { excuseMissingPermissions, formatSelfTestReport } from "../../src/native/selftest-cli";
+import { formatSelfTestReport } from "../../src/native/selftest-cli";
 import type { SelfTestReport } from "../../src/native/types";
-import { LAUNCHED_BY_MACOS, RUN_BY_THE_SHELL } from "./selftest-reports";
+import { FIRST_INSTALL, LAUNCHED_BY_MACOS, RUN_BY_THE_SHELL } from "./selftest-reports";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const INSTALL = join(REPO, "scripts", "install.sh");
@@ -319,16 +319,8 @@ describe.runIf(isMac)("install.sh, executed end to end into a scratch tree", () 
 
   it("finishes a first install, and says the app has no permissions yet", () => {
     // Bug: the gate runs before onboarding can grant anything, so an app asked
-    // about itself fails ten checks on every first install.
-    const src = stubBundle(
-      join(root, "src-first"),
-      "v1",
-      excuseMissingPermissions(RUN_BY_THE_SHELL, {
-        listenEvent: false,
-        postEvent: false,
-        axTrusted: false,
-      }),
-    );
+    // about itself failed every first install.
+    const src = stubBundle(join(root, "src-first"), "v1", FIRST_INSTALL);
     rmSync(join(root, "LaunchAgents"), { recursive: true, force: true });
     const r = install(join(root, "first", "Work Week Buddy.app"), src);
 

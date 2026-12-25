@@ -1,9 +1,8 @@
 /**
- * Two real `--selftest` reports, off one signed build on one Mac, minutes apart
- * (macOS 26.5.1). The only difference is who launched it.
- *
- * `unmeasuredWithout` is the one field added by hand: the build they were read
- * from did not say it yet.
+ * Real `--selftest` reports. The first two are off one signed build on one Mac,
+ * minutes apart (macOS 26.5.1); the only difference is who launched it.
+ * `unmeasuredWithout` is the one field added to them by hand: that build did not
+ * say it yet. The third is off a clean macOS 26 runner.
  */
 import type { SelfTestReport } from "../../src/native/types";
 
@@ -64,5 +63,20 @@ export const LAUNCHED_BY_MACOS: SelfTestReport = {
     { name: "power assertion create+release", ok: true, detail: "" },
     { name: "number contract violations === 0", ok: true, detail: "0" },
     { name: "real signals observed during the run (informational)", ok: true, detail: "0 — a human at the keyboard is expected here, not a problem" },
+  ],
+};
+
+/** Launched by macOS on a Mac that had never seen the app. */
+export const FIRST_INSTALL: SelfTestReport = {
+  ok: true,
+  checks: [
+    { name: "CGEventTapInformation is 48 bytes", ok: true, detail: "48" },
+    { name: "EVENT_MASK === 0x0FC01CFF", ok: true, detail: "0xfc01cff" },
+    { name: "anyCameraInUse callable", ok: true, detail: "59 ms" },
+    { name: "anyMicInUse callable", ok: true, detail: "253 ms" },
+    { name: "grantedMask callable", ok: true, detail: "1 ms" },
+    { name: "power assertion create+release", ok: true, detail: "" },
+    { name: "number contract violations === 0", ok: true, detail: "0" },
+    { name: "event tap and jiggle", ok: true, inconclusive: true, detail: "could not measure: this run was not granted Input Monitoring or Accessibility, and macOS asks for them once, on the app's first launch" },
   ],
 };
