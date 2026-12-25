@@ -144,6 +144,23 @@ describe("event tap", () => {
     expect(level({ tap: { created: false } }, "tap")).toBe("fail");
   });
 
+  // Bug: a lost tap has to be named as one. Its unread mask looks just like a
+  // grant that needs a relaunch, which sends the reader to System Settings.
+  it("says the tap is missing, and does not blame a permission for it", () => {
+    const missing = {
+      tap: { created: false, enabled: false, grantedMaskHex: "-" },
+      permissions: {
+        grantedMaskHex: "-",
+        keyboardBitsGranted: false,
+        flagsChangedBitGranted: false,
+        relaunchRequired: true,
+      },
+    };
+    expect(detail(missing, "tap")).toContain("MISSING");
+    expect(level(missing, "granted-mask")).toBe("warn");
+    expect(detail(missing, "granted-mask")).not.toContain("RELAUNCH");
+  });
+
   it("goes red when macOS disabled the tap", () => {
     expect(level({ tap: { enabled: false, disabledByTimeoutCount: 3 } }, "tap")).toBe("fail");
   });
@@ -382,7 +399,7 @@ describe("rendering", () => {
   });
 
   it("counts the reds in the summary", () => {
-    const r = report({ tap: { created: false }, permissions: { accessibility: "denied" } });
+    const r = report({ tap: { enabled: false }, permissions: { accessibility: "denied" } });
     const out = render(r, evaluate(r, NOW), { color: false, nowMs: NOW });
     expect(out).toContain("8 ok · 1 warning(s) · 1 failed");
     expect(out).toMatch(/\[FAIL\] Event tap/);

@@ -41,7 +41,8 @@ export function privacyPaneUrl(which: PermissionKey): string {
   return PANE_URL[which];
 }
 
-function hasBits(hex: string, bits: number): boolean {
+/** `"-"`, the mask of a process with no tap, has no bits; `BigInt("-")` throws. */
+export function hasBits(hex: string, bits: number): boolean {
   try {
     return (BigInt(hex) & BigInt(bits)) === BigInt(bits);
   } catch {

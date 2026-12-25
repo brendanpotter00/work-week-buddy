@@ -30,6 +30,7 @@ import {
   renderApp,
   skeletonOf,
   statCards,
+  toggles,
 } from "./harness";
 
 /**
@@ -871,6 +872,56 @@ describe("toggles", () => {
     });
     await waitFor(() => expect(container.textContent).toContain("rc=-1"));
     expect(keepAwake().getAttribute("aria-checked")).toBe("false");
+  });
+
+  // Intent: a refused switch is headed by that switch, not by data that could
+  // not be read, and its Retry presses the switch rather than re-reading data.
+  it("names the switch macOS refused, and Retry presses it again", async () => {
+    let refuse = true;
+    const bridge = makeBridge({
+      ...defaultHandlers(metricsBundle()),
+      "wwb:toggles:set": (c) => {
+        if (refuse) throw new Error("native: IOPMAssertionCreateWithName rc=-1");
+        return toggles({ [c.key]: c.value });
+      },
+    });
+    installBridge(bridge);
+
+    const { container, findByRole, queryByRole } = renderApp(<App />);
+    const keepAwake = await waitFor(() => {
+      const el = container.querySelector<HTMLButtonElement>('[aria-label="Keep awake"]');
+      if (!el) throw new Error("no keep awake switch");
+      return el;
+    });
+    act(() => keepAwake.click());
+
+    const alert = await findByRole("alert");
+    expect(alert.textContent).toContain("Couldn’t turn on Keep awake");
+    expect(alert.textContent).not.toContain("Couldn’t read your data");
+
+    refuse = false;
+    act(() => alert.querySelector("button")!.click());
+    await waitFor(() => expect(queryByRole("alert")).toBeNull());
+    expect(keepAwake.getAttribute("aria-checked")).toBe("true");
+  });
+
+  // Intent: the heading is about the switch, so it may not contradict it.
+  it("takes the refusal down once the menu bar turns the switch on", async () => {
+    const bridge = makeBridge({
+      ...defaultHandlers(metricsBundle()),
+      "wwb:toggles:set": () => {
+        throw new Error("native: IOPMAssertionCreateWithName rc=-1");
+      },
+    });
+    installBridge(bridge);
+
+    const { container, findByRole, queryByRole } = renderApp(<App />);
+    await waitFor(() => expect(container.querySelector('[aria-label="Keep awake"]')).toBeTruthy());
+    act(() => container.querySelector<HTMLButtonElement>('[aria-label="Keep awake"]')!.click());
+    await findByRole("alert");
+
+    act(() => bridge.emit("wwb:push:toggles", toggles({ keepAwake: true })));
+    await waitFor(() => expect(queryByRole("alert")).toBeNull());
   });
 
   it("disables the jiggler switch when main says it is unavailable", async () => {

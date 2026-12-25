@@ -48,7 +48,7 @@ import { Button } from "@/renderer/components/ui/button";
 import { ipc, messageOf, useDoctor, useSettings, useSyncConfig } from "@/renderer/lib/ipc";
 import { useThemeMirror } from "@/renderer/lib/use-theme-mirror";
 import { DEFAULTS, IDLE_TIMEOUT_MIN_RANGE } from "@/shared/constants";
-import type { UiSettings } from "@/shared/ipc-types";
+import type { TapHealth, UiSettings } from "@/shared/ipc-types";
 
 /**
  * PRD §7: "15 minutes, adjustable 2–15 without touching history".
@@ -88,6 +88,13 @@ export function idleHint(min: number, minIntervalS: number): string {
     `session becomes several — and a piece shorter than ${String(minIntervalS)} seconds ` +
     `is still recorded and still never counted.`
   );
+}
+
+/** The event tap in words. `—` is a process that never looked, not a missing tap. */
+function tapLine(tap: TapHealth | undefined): string {
+  if (tap === undefined || !tap.probed) return "—";
+  if (!tap.created) return "missing — macOS lists no tap for this app";
+  return tap.enabled ? "running" : "off — no input is being recorded";
 }
 
 export function Settings(): React.ReactElement {
@@ -232,6 +239,7 @@ export function Settings(): React.ReactElement {
             <ReadRow label="Version" value={doctor.data?.app.version ?? "—"} />
             <ReadRow label="Machine id" value={doctor.data?.machine.machineId ?? "—"} />
             <ReadRow label="Time zone" value={doctor.data?.machine.tz ?? "—"} />
+            <ReadRow label="Event tap" value={tapLine(doctor.data?.tap)} />
             <ReadRow
               label="Database"
               value={doctor.data === null ? "—" : `${String(doctor.data.db.rows)} intervals`}

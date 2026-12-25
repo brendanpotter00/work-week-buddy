@@ -87,6 +87,7 @@ export interface NativeCountersSnapshot {
 }
 
 export interface NativeStatus {
+  /** False when macOS lists no event tap for this process, even after `start()`. */
   readonly tapInstalled: boolean;
   readonly tapEnabled: boolean;
   readonly keyboardBitsGranted: boolean;

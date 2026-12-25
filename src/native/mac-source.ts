@@ -54,9 +54,13 @@ export class MacSignalSource implements SignalSource {
     if (m.signal) this.sink(m.signal);
 
     const mask = native.grantedMask();
+    const tapEnabled = native.isTapEnabled();
     return {
-      tapInstalled: this.started,
-      tapEnabled: native.isTapEnabled(),
+      // `started` alone outlives the tap: a failed rebuild leaves it true with
+      // nothing installed. A null mask alone is not enough either, because it
+      // is also what a refused `CGGetEventTapList` answers over a live tap.
+      tapInstalled: this.started && (mask !== null || tapEnabled),
+      tapEnabled,
       keyboardBitsGranted: native.keyboardBitsGranted(),
       // Hex string, never a BigInt: BigInt is not JSON-serialisable, so a mask
       // that crossed IPC as one would throw in a log line, not here.

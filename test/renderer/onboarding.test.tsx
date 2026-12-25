@@ -42,6 +42,7 @@ interface Setup {
   perms?: PermissionSnapshot;
   toggleState?: Toggles;
   onRelaunch?: () => void;
+  onToggle?: () => void;
 }
 
 function bridgeFor(s: Setup = {}): StubBridge {
@@ -58,7 +59,10 @@ function bridgeFor(s: Setup = {}): StubBridge {
     "wwb:onboarding:dismiss": () => undefined,
     "wwb:window:openDashboard": () => undefined,
     "wwb:toggles:get": () => t,
-    "wwb:toggles:set": (c) => ({ ...t, [c.key]: c.value }),
+    "wwb:toggles:set": (c) => {
+      s.onToggle?.();
+      return { ...t, [c.key]: c.value };
+    },
     "wwb:settings:set": () => ({
       machineLabel: "Work laptop",
       idleTimeoutMin: 15,
@@ -251,6 +255,24 @@ describe("the jiggler switch never appears on and does nothing", () => {
     });
     const set = bridge.calls.find((c) => c.channel === "wwb:toggles:set");
     expect(set?.payload).toMatchObject({ key: "jiggler", value: true });
+  });
+
+  // Intent: a refused switch is headed by that switch. This window shares the
+  // dashboard's switch code, and called it a permission it could not read.
+  it("names the jiggler when it is refused", async () => {
+    const { container, findByRole } = await mount({
+      perms: grantedSnapshot(),
+      toggleState: toggles({ jigglerAvailable: true }),
+      onToggle: () => {
+        throw new Error("database is locked");
+      },
+    });
+    const sw = await switchOf(container, false);
+    act(() => sw.click());
+    const alert = await findByRole("alert");
+    expect(alert.textContent).toContain("Couldn’t turn on the jiggler");
+    expect(alert.textContent).toContain("database is locked");
+    expect(alert.textContent).not.toContain("Couldn’t read the permission state");
   });
 });
 

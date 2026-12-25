@@ -922,6 +922,34 @@ describe("no doctor field is a hardcoded constant", () => {
     expect(report.allGreen).toBe(false);
   });
 
+  // Bug: this threw "Cannot convert - to a BigInt", so the report failed exactly
+  // when tracking had lost its tap.
+  it("opens, and says the tap is missing, when macOS lists none for the app", async () => {
+    h = await makeHarness();
+    h.source.tapMissing = true;
+    h.runtime.onWatchdogTick(h.source.probe(), Date.now());
+
+    const report = await h.runtime.doctor();
+    expect(report.tap).toMatchObject({
+      probed: true,
+      created: false,
+      enabled: false,
+      grantedMaskHex: "-",
+      keyboardBitsPresent: false,
+      flagsChangedBitPresent: false,
+    });
+    expect(report.allGreen).toBe(false);
+  });
+
+  // Bug: the status behind the report is up to five minutes old, so a tap that
+  // had just died was still reported as enabled.
+  it("does not call a tap alive once the liveness beat has lost it", async () => {
+    h = await makeHarness();
+    expect((await h.runtime.doctor()).tap.enabled).toBe(true);
+    h.runtime.onTapLost(Date.now());
+    expect((await h.runtime.doctor()).tap.enabled).toBe(false);
+  });
+
   it("does NOT report the tap as probed just because the camera was read", async () => {
     // The other direction, and the one that would have been a regression. A
     // `--doctor` process installs no tap; folding the level read into the tap's
