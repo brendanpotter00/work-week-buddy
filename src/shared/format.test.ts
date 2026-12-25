@@ -284,8 +284,8 @@ describe("display formatters", () => {
     expect(formatDayDelta(null, 6.6)).toBeNull();
   });
 
-  it("the header date carries the ISO week number", () => {
-    expect(formatHeaderDate(new Date(2026, 7, 19, 12).getTime())).toMatch(/· week 34$/);
+  it("the header date is the weekday, month and day only, with no week number", () => {
+    expect(formatHeaderDate(new Date(2026, 7, 19, 12).getTime())).toBe("Wednesday, August 19");
   });
 });
 

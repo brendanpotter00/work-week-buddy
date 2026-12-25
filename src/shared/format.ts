@@ -347,13 +347,12 @@ export function formatDayDelta(today: number | null, yesterday: number | null): 
   return formatDelta(today, yesterday, "yesterday");
 }
 
-/** 'Wednesday, August 19 · week 34' — the dashboard subtitle. */
+/** 'Wednesday, August 19' — the dashboard subtitle. */
 export function formatHeaderDate(ms: number): string {
   const d = new Date(ms);
-  const long = d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString(undefined, {
     weekday: "long",
     month: "long",
     day: "numeric",
   });
-  return `${long} · week ${isoWeekNumber(ms)}`;
 }

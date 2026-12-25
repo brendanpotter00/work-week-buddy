@@ -1646,11 +1646,10 @@ export function formatWeekDelta(thisWeek: number | null, lastWeek: number | null
   return `${sign}${Math.abs(d).toFixed(1)}h vs last week`
 }
 
-/** 'Wednesday, August 19 · week 34' — the dashboard subtitle. */
+/** 'Wednesday, August 19' — the dashboard subtitle. */
 export function formatHeaderDate(ms: number): string {
   const d = new Date(ms)
-  const long = d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })
-  return `${long} · week ${isoWeekNumber(ms)}`
+  return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })
 }
 ```
 
