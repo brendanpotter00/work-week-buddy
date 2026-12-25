@@ -8,9 +8,10 @@
  * worse than no test at all.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 
 import { App } from "@/renderer/App";
+import { ThemeProvider } from "@/renderer/lib/theme-provider";
 import { WINDOW_SIZE } from "@/shared/constants";
 import { DEFAULT_METRICS_POLICY, type MetricsBundle } from "@/shared/ipc-types";
 import {
@@ -534,6 +535,45 @@ describe("the heatmap", () => {
     });
 
     await waitFor(() => expect(level3Fill(container)).toBe("#8A8A8A"));
+  });
+});
+
+// The owner's ask: the app follows the system until the theme button is
+// clicked, and from then on each click goes straight to light or dark.
+describe("the theme button", () => {
+  it("flips what is on screen, with no menu to choose from", async () => {
+    installBridge(makeBridge(defaultHandlers(metricsBundle())));
+    const root = document.documentElement;
+    const systemDark = vi.spyOn(window, "matchMedia").mockImplementation(
+      (query) =>
+        ({
+          matches: true,
+          media: query,
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }) as unknown as MediaQueryList,
+    );
+
+    const view = render(
+      <ThemeProvider>
+        <App />
+      </ThemeProvider>,
+    );
+    expect(root.classList.contains("dark")).toBe(true);
+    expect(localStorage.getItem("theme")).toBeNull();
+
+    const button = view.getByRole("button", { name: "Theme" });
+    fireEvent.click(button);
+    expect(root.classList.contains("light")).toBe(true);
+    expect(localStorage.getItem("theme")).toBe("light");
+    expect(view.queryByRole("menu")).toBeNull();
+
+    await act(async () => undefined);
+    fireEvent.click(button);
+    expect(root.classList.contains("dark")).toBe(true);
+    expect(localStorage.getItem("theme")).toBe("dark");
+
+    systemDark.mockRestore();
   });
 });
 

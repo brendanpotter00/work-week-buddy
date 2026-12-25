@@ -27,7 +27,7 @@
  * better: a drag region swallows clicks on everything it covers, so every
  * control inside the bar has to opt back out. That is asserted by walking the
  * rendered tree rather than by reading the source, because the controls arrive
- * through components (`ThemeToggle`, Radix's `DropdownMenuTrigger`) whose
+ * through components (`ThemeToggle`, the `Button` it renders) whose
  * markup this file does not own.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";

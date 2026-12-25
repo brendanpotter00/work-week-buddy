@@ -55,12 +55,6 @@ import {
   ChartTooltipContent,
   type ChartConfig,
 } from "@/renderer/components/ui/chart";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/renderer/components/ui/dropdown-menu";
 import { Separator } from "@/renderer/components/ui/separator";
 import { Switch } from "@/renderer/components/ui/switch";
 import { WeekStepper } from "@/renderer/components/week-stepper";
@@ -356,27 +350,20 @@ function StatCard({
 }
 
 function ThemeToggle(): React.ReactElement {
-  const { theme, setTheme } = useTheme();
+  const { setTheme } = useTheme();
+  // What is on screen, not the stored theme: that reads "system" until the
+  // first click, which must still visibly flip.
+  const resolved = useResolvedTheme();
   return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label="Theme">
-          <Sun className="dark:hidden" />
-          <Moon className="hidden dark:block" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuItem onClick={() => setTheme("light")}>
-          Light {theme === "light" && "·"}
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => setTheme("dark")}>
-          Dark {theme === "dark" && "·"}
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={() => setTheme("system")}>
-          System {theme === "system" && "·"}
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      aria-label="Theme"
+      onClick={() => setTheme(resolved === "dark" ? "light" : "dark")}
+    >
+      <Sun className="dark:hidden" />
+      <Moon className="hidden dark:block" />
+    </Button>
   );
 }
 
