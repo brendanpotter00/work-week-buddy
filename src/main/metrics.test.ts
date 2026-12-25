@@ -1,4 +1,6 @@
 /**
+ * What `buildMetrics()` and `buildWeekView()` put on the wire.
+ *
  * `MetricsBundle.today` — the number behind the dashboard's "Today" card.
  *
  * The card exists because the owner asked for one ("I see you have an option
@@ -17,9 +19,9 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { buildMetrics, WEEK_SERIES_WEEKS } from "./metrics";
+import { buildMetrics, buildWeekView, WEEK_SERIES_WEEKS } from "./metrics";
 import { addDays, DEFAULT_POLICY, hoursOnDate, hoursThisWeek } from "../store";
-import { DEFAULT_METRICS_POLICY } from "../shared/ipc-types";
+import { DEFAULT_METRICS_POLICY, type MetricsPolicy, type WeekView } from "../shared/ipc-types";
 import {
   openTestDb,
   seed,
@@ -505,5 +507,127 @@ describe("MetricsBundle.weekSeries — the sixteen-week strip", () => {
     expect(new Set(m.weekSeries.map((w) => w.weekStart)).size).toBe(WEEK_SERIES_WEEKS);
     // And the week that would have been skipped still carries its hours.
     expect(m.weekSeries.find((w) => w.weekStart === "2026-03-02")?.hours).toBe(8);
+  });
+});
+
+/**
+ * The owner: "I want arrows in the top right where I can cycle between the
+ * weeks, like the previous weeks, and see that." AGENTS.md supplies the risk: a
+ * past week counted by other rules is a wrong number with no error.
+ */
+describe("buildWeekView — the week the arrows are on", () => {
+  /**
+   * Four tracked weeks, `seedWeek()`'s being the current one (2.5 h).
+   *
+   *   27 Jul  Wed 09:00–14:00 work                          5 h
+   *    3 Aug  nothing: a week off, inside the tracked range  0 h
+   *   10 Aug  Mon 09:00–12:00 personal ┐ overlap: the
+   *           Mon 11:00–13:00 work     ┘ union is 4 h
+   *           Wed 09:00–12:00 work       3 h
+   *           Thu 08:00–12:00 work       wholly jiggler, not counted
+   *           Fri 09:00–09:01 personal   under the 90 s floor
+   */
+  function fourWeeks(): ReturnType<typeof openTestDb> {
+    const db = openTestDb();
+    seedWeek(db);
+    seed(db, [
+      { id: "w1", machineId: "work", start: "2026-07-29T09:00:00Z", end: "2026-07-29T14:00:00Z" },
+      { id: "w3a", machineId: "personal", start: "2026-08-10T09:00:00Z", end: "2026-08-10T12:00:00Z" },
+      { id: "w3b", machineId: "work", start: "2026-08-10T11:00:00Z", end: "2026-08-10T13:00:00Z" },
+      { id: "w3c", machineId: "work", start: "2026-08-12T09:00:00Z", end: "2026-08-12T12:00:00Z" },
+      { id: "w3d", machineId: "work", start: "2026-08-13T08:00:00Z", end: "2026-08-13T12:00:00Z", jigglerS: 14400 },
+      { id: "w3e", machineId: "personal", start: "2026-08-14T09:00:00Z", end: "2026-08-14T09:01:00Z" },
+    ]);
+    return db;
+  }
+
+  const viewOf = (
+    db: ReturnType<typeof openTestDb>,
+    weekStart: string,
+    wire: MetricsPolicy = WIRE,
+  ): WeekView => buildWeekView(db, wire, BASE, "UTC", NOW_IN_WEEK, weekStart);
+
+  it("counts a past week by the current week's rules", () => {
+    const view = viewOf(fourWeeks(), "2026-08-10");
+
+    // 4 + 3. Summing the rows would say 8, counting the jiggler 11.
+    expect(view.week.hours).toBe(7);
+    expect(view.weekBars.map((b) => [b.date, b.hours])).toEqual([
+      ["2026-08-10", 4],
+      ["2026-08-11", 0],
+      ["2026-08-12", 3],
+      ["2026-08-13", 0],
+      ["2026-08-14", 0],
+      ["2026-08-15", 0],
+      ["2026-08-16", 0],
+    ]);
+    // Per machine it is a plain sum, so the hour both were awake is in both.
+    expect(view.byMachine.map((m) => [m.label, m.hours])).toEqual([
+      ["work", 5],
+      ["personal", 3],
+    ]);
+  });
+
+  it("follows the policy the page was read under", () => {
+    const view = viewOf(fourWeeks(), "2026-08-10", { ...WIRE, countJigglerTime: 1 });
+    expect(view.week.hours).toBe(11);
+    expect(view.weekBars[3]!.hours).toBe(4);
+  });
+
+  it("leads back to the first tracked week, through a week off, and no further", () => {
+    const db = fourWeeks();
+    const seen: Array<[string, number | null, number | null]> = [];
+    let at: string | null = "2026-08-17";
+    // Bounded, so an arrow that never runs out fails rather than hangs.
+    for (let i = 0; i < 10 && at !== null; i++) {
+      const view = viewOf(db, at);
+      seen.push([view.weekStart, view.week.hours, view.week.prevHours]);
+      at = view.prevWeekStart;
+    }
+    expect(seen).toEqual([
+      ["2026-08-17", 2.5, 7],
+      ["2026-08-10", 7, 0],
+      ["2026-08-03", 0, 5],
+      // Nobody was measuring the week before this one: `null`, never 0.
+      ["2026-07-27", 5, null],
+    ]);
+  });
+
+  it("leads forward to the current week and no further", () => {
+    const db = fourWeeks();
+    expect(viewOf(db, "2026-07-27").nextWeekStart).toBe("2026-08-03");
+    expect(viewOf(db, "2026-08-10").nextWeekStart).toBe("2026-08-17");
+    expect(viewOf(db, "2026-08-17").nextWeekStart).toBeNull();
+  });
+
+  it("offers no arrows before anything has been tracked", () => {
+    const view = viewOf(openTestDb(), "2026-08-17");
+    expect([view.prevWeekStart, view.nextWeekStart]).toEqual([null, null]);
+    expect(view.week).toEqual({ hours: null, prevHours: null });
+  });
+
+  it("finds the week before by the calendar, across a DST change", () => {
+    // 00:30 on Monday 9 March in Chicago, the day after clocks went forward.
+    // Seven 24-hour days earlier is 23:30 on SUNDAY 1 March, which would make
+    // "last week" the week of 23 February and compare against its 2 hours.
+    const db = openTestDb();
+    seed(db, [
+      { id: "feb", machineId: "work", start: "2026-02-25T15:00:00Z", end: "2026-02-25T17:00:00Z" },
+      { id: "mar", machineId: "work", start: "2026-03-04T15:00:00Z", end: "2026-03-04T23:00:00Z" },
+    ]);
+    const m = buildMetrics(db, WIRE, BASE, "America/Chicago", t("2026-03-09T05:30:00Z"));
+    expect([m.weekStart, m.prevWeekStart]).toEqual(["2026-03-09", "2026-03-02"]);
+    expect(m.week.prevHours).toBe(8);
+  });
+
+  it("still draws the bars of a week the heatmap no longer reaches", () => {
+    // 2 June 2025 is 443 days before NOW_IN_WEEK; the heatmap stops at 371.
+    const db = fourWeeks();
+    seed(db, [
+      { id: "old", machineId: "work", start: "2025-06-03T09:00:00Z", end: "2025-06-03T15:00:00Z" },
+    ]);
+    const view = viewOf(db, "2025-06-02");
+    expect(view.week.hours).toBe(6);
+    expect(view.weekBars.map((b) => b.hours)).toEqual([0, 6, 0, 0, 0, 0, 0]);
   });
 });

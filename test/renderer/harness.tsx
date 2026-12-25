@@ -351,23 +351,17 @@ export function metricsBundle(over: Partial<MetricsBundle> = {}): MetricsBundle 
     generatedAtMs: Date.parse("2026-08-19T14:41:00-05:00"),
     policy: { minIntervalS: 90, countJigglerTime: 0, graceS: 0, heatmapThresholdsH: [2, 5, 8] },
     weekStart: "2026-08-17",
+    prevWeekStart: "2026-08-10",
+    nextWeekStart: null,
     week: { hours: 36.5, prevHours: 32.3 },
     // 5.1 closed today — the same number `liveStatus()` carries as
     // `closedHoursToday`, because main computes both with `hoursOnDate()`.
     today: { date: "2026-08-19", hours: 5.1, prevHours: 4.3 },
-    interval: { avgMin: 112, nIntervals: 20 },
     allTime: {
       avgMin: 98,
       nIntervals: 1284,
       hoursTracked: 2614.25,
       sinceDate: "2025-08-18",
-    },
-    longest: {
-      singleHours: 6.2,
-      singleMachineLabel: "Work laptop",
-      singleDate: "2026-03-04",
-      mergedHours: null,
-      mergedDate: null,
     },
     heatmap,
     weekBars: weekBars("2026-08-17", [7.8, 8.6, 6.1, 9.2, 4.3, 0, 0.5]),
@@ -412,17 +406,10 @@ export function metricsBundle(over: Partial<MetricsBundle> = {}): MetricsBundle 
  */
 export function emptyMetricsBundle(): MetricsBundle {
   return metricsBundle({
+    prevWeekStart: null,
     week: { hours: null, prevHours: null },
     today: { date: "2026-08-19", hours: null, prevHours: null },
-    interval: { avgMin: null, nIntervals: 0 },
     allTime: { avgMin: null, nIntervals: 0, hoursTracked: null, sinceDate: null },
-    longest: {
-      singleHours: null,
-      singleMachineLabel: null,
-      singleDate: null,
-      mergedHours: null,
-      mergedDate: null,
-    },
     heatmap: [],
     weekBars: weekBars("2026-08-17", [0, 0, 0, 0, 0, 0, 0]),
     // Sixteen entries and every one of them `null`, which is what main sends

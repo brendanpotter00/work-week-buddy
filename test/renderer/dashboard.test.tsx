@@ -32,26 +32,15 @@ import {
 } from "./harness";
 
 /**
- * The four cards whose value comes out of the METRICS BUNDLE. "Today" is
+ * The cards whose value comes out of the METRICS BUNDLE. "Today" is
  * deliberately not among them: its number is `hoursToday()` over `LiveStatus`,
  * which is what makes it the same figure the menu bar shows, and it therefore
  * survives a metrics query that fails.
  */
-const LABELS = [
-  "This week",
-  "Avg interval · week",
-  "Avg interval · all time",
-  "Longest interval",
-] as const;
+const LABELS = ["This week", "Avg interval · all time"] as const;
 
-/** All five, in the order they render. */
-const ALL_LABELS = [
-  "This week",
-  "Today",
-  "Avg interval · week",
-  "Avg interval · all time",
-  "Longest interval",
-] as const;
+/** Every card, in the order they render. */
+const ALL_LABELS = ["This week", "Today", "Avg interval · all time"] as const;
 
 beforeEach(() => {
   installDomStubs();
@@ -59,7 +48,7 @@ beforeEach(() => {
 });
 
 describe("stat cards render the values the IPC client returned", () => {
-  it("shows all four, from the bundle and not from mock data", async () => {
+  it("shows them from the bundle and not from mock data", async () => {
     const bridge = makeBridge(defaultHandlers(metricsBundle()));
     installBridge(bridge);
 
@@ -67,19 +56,11 @@ describe("stat cards render the values the IPC client returned", () => {
 
     await waitFor(() => expect(cardValue(cardByLabel(container, "This week"))).toBe("36.5"));
 
-    // 36.5 h this week, 112 min average, 98 min all-time average, a 6.2 h
-    // longest interval — every one of them from the stub above.
-    expect(cardValue(cardByLabel(container, "Avg interval · week"))).toBe("1h 52m");
+    // 36.5 h this week and a 98 min all-time average, both from the stub above.
     expect(cardValue(cardByLabel(container, "Avg interval · all time"))).toBe("1h 38m");
-    expect(cardValue(cardByLabel(container, "Longest interval"))).toBe("6h 12m");
 
     expect(cardSub(cardByLabel(container, "This week"))).toBe("+4.2h vs last week");
-    expect(cardSub(cardByLabel(container, "Avg interval · week"))).toBe("20 intervals");
     expect(cardSub(cardByLabel(container, "Avg interval · all time"))).toBe("1,284 intervals");
-    // "Mar 4, 2026", the way the mockup writes it — not the wire's ISO string,
-    // and not March 3rd, which is what `new Date("2026-03-04")` renders in any
-    // negative-offset zone.
-    expect(cardSub(cardByLabel(container, "Longest interval"))).toBe("Mar 4, 2026 · Work laptop");
 
     // The machine breakdown and the idle timeout are IPC-fed too.
     expect(container.textContent).toContain("Home iMac");
@@ -236,7 +217,7 @@ describe("the stat row tiles with no orphan, at every width the window can be", 
    * back-filling — and report every hole. A card that does not fit in what is
    * left of a row moves to the next one and STRANDS those columns; a last row
    * that ends short strands its own. Both read as one card adrift, which is
-   * exactly what five cards in a four-column grid look like.
+   * exactly what four cards in a three-column grid look like.
    */
   function holes(cols: number, spans: number[]): string[] {
     const out: string[] = [];
@@ -258,7 +239,7 @@ describe("the stat row tiles with no orphan, at every width the window can be", 
     installBridge(bridge);
 
     const { container } = renderApp(<App />);
-    await waitFor(() => expect(statCards(container)).toHaveLength(5));
+    await waitFor(() => expect(statCards(container)).toHaveLength(ALL_LABELS.length));
 
     const row = container.querySelector('[data-slot="stat-row"]');
     expect(row).not.toBeNull();
@@ -266,8 +247,8 @@ describe("the stat row tiles with no orphan, at every width the window can be", 
     const cardClasses = statCards(container).map((c) => c.className);
 
     // 880 is the window's own minimum, 1100 is where it opens, and 1600 is a
-    // large display. Below `sm` the grid is one column, which five cards fill
-    // perfectly by definition.
+    // large display. Below `sm` the grid is one column, which any number of
+    // cards fills by definition.
     for (const width of [WINDOW_SIZE.dashboard.minWidth, WINDOW_SIZE.dashboard.width, 1600]) {
       const cols = resolve(rowClass, "grid-cols", width);
       expect(cols, `no grid-cols in effect at ${width}px`).not.toBeNull();
@@ -285,30 +266,23 @@ describe("the stat row tiles with no orphan, at every width the window can be", 
     installBridge(bridge);
 
     const { container } = renderApp(<App />);
-    await waitFor(() => expect(statCards(container)).toHaveLength(5));
+    await waitFor(() => expect(statCards(container)).toHaveLength(ALL_LABELS.length));
 
     const rowClass = (container.querySelector('[data-slot="stat-row"]') as Element).className;
     expect(resolve(rowClass, "grid-cols", WINDOW_SIZE.dashboard.minWidth)).toBeGreaterThan(1);
   });
 
-  it("gives the two totals the top row and the three interval figures the second", async () => {
-    // Not decoration: five is prime, so the only equal-column grids that leave
-    // no orphan are one column and five, and five columns at 880px gives each
-    // card 122px of content. The 3+3 / 2+2+2 split is what buys the room, and
-    // it is also the meaning — "how much have I worked" over "what shape are
-    // my sessions".
+  it("is the two totals and the all-time average, and nothing else", async () => {
+    // The owner: "remove the average interval for a week, I don't care about
+    // that, remove the longest interval as well".
     const bridge = makeBridge(defaultHandlers(metricsBundle()));
     installBridge(bridge);
 
     const { container } = renderApp(<App />);
-    await waitFor(() => expect(statCards(container)).toHaveLength(5));
+    await waitFor(() => expect(cardValue(cardByLabel(container, "This week"))).toBe("36.5"));
 
     const labels = statCards(container).map((c) => c.firstElementChild?.textContent);
     expect(labels).toEqual([...ALL_LABELS]);
-
-    const width = WINDOW_SIZE.dashboard.minWidth;
-    const spans = statCards(container).map((c) => resolve(c.className, "col-span", width) ?? 1);
-    expect(spans).toEqual([3, 3, 2, 2, 2]);
   });
 });
 
@@ -433,7 +407,7 @@ describe("the first-run empty state", () => {
 
     const { container } = renderApp(<App />);
 
-    await waitFor(() => expect(statCards(container)).toHaveLength(5));
+    await waitFor(() => expect(statCards(container)).toHaveLength(ALL_LABELS.length));
     for (const label of ALL_LABELS) {
       const card = cardByLabel(container, label);
       expect(cardValue(card)).toBe("—");
@@ -590,7 +564,7 @@ describe("an IPC failure", () => {
     // the open interval is still exactly what the menu bar is showing. Blanking
     // a figure we hold would be throwing away good data to look consistent.
     expect(cardValue(cardByLabel(container, "Today"))).toBe("7.8");
-    expect(statCards(container)).toHaveLength(5);
+    expect(statCards(container)).toHaveLength(ALL_LABELS.length);
   });
 
   it("retries every query when the banner's Retry is pressed", async () => {

@@ -37,6 +37,7 @@ import {
   type DoctorReport,
   type FlushResult,
   type LiveStatus,
+  type LocalDate,
   type MetricsBundle,
   type MetricsPolicy,
   type PermissionKey,
@@ -48,6 +49,7 @@ import {
   type ToggleChange,
   type Toggles,
   type UiSettings,
+  type WeekView,
 } from "@/shared/ipc-types";
 
 /**
@@ -75,6 +77,8 @@ export const ipc = {
   appInfo: () => bridge().invoke("wwb:app:info", undefined),
   status: () => bridge().invoke("wwb:status:get", undefined),
   metrics: (p: MetricsPolicy): Promise<MetricsBundle> => bridge().invoke("wwb:metrics:get", p),
+  week: (policy: MetricsPolicy, weekStart: LocalDate): Promise<WeekView> =>
+    bridge().invoke("wwb:metrics:week", { policy, weekStart }),
   toggles: () => bridge().invoke("wwb:toggles:get", undefined),
   setToggle: (c: ToggleChange): Promise<Toggles> => bridge().invoke("wwb:toggles:set", c),
   permissions: (): Promise<PermissionSnapshot> =>
@@ -345,4 +349,53 @@ export function useNowMs(active: boolean): number {
     return () => clearInterval(id);
   }, [active]);
   return now;
+}
+
+export interface WeekQuery {
+  /** The week on screen. `null` only until the first bundle arrives. */
+  view: WeekView | null;
+  error: string | null;
+  reload: () => void;
+  /** Step to a week main offered as `prevWeekStart` or `nextWeekStart`. */
+  goTo: (weekStart: LocalDate) => void;
+}
+
+/**
+ * Which week the "This week" cards are showing, and that week's numbers.
+ *
+ * THE CURRENT WEEK IS THE ABSENCE OF A CHOICE, not a date. `target === null`
+ * reads straight out of the metrics bundle, so a dashboard left open over a
+ * Sunday night rolls into the new week with everything else on the page. Pinning
+ * the date it was opened on would leave last week under the words "This week".
+ *
+ * A PAST WEEK SWAPS IN WHOLE. Until its answer lands, the week that was on
+ * screen stays there under its own name: `view` is always one `WeekView`, so a
+ * label can never sit over another week's hours.
+ */
+export function useWeekView(metrics: MetricsBundle | null): WeekQuery {
+  const [target, setTarget] = React.useState<LocalDate | null>(null);
+  const policy = metrics?.policy ?? DEFAULT_METRICS_POLICY;
+  const key = JSON.stringify(policy);
+  const { data, error, reload } = useSnapshot<WeekView | null>(
+    () =>
+      target === null
+        ? Promise.resolve(null)
+        : ipc.week(JSON.parse(key) as MetricsPolicy, target),
+    null,
+    [key, target],
+  );
+  // A pull can bring in another Mac's rows for a week that ended long ago.
+  usePush("wwb:push:metrics-stale", reload);
+
+  const currentWeekStart = metrics?.weekStart ?? null;
+  const goTo = React.useCallback(
+    (weekStart: LocalDate) => {
+      setTarget(weekStart === currentWeekStart ? null : weekStart);
+      // Asking again for the week already asked for is a retry after a failure.
+      reload();
+    },
+    [currentWeekStart, reload],
+  );
+
+  return { view: target === null ? metrics : (data ?? metrics), error, reload, goTo };
 }

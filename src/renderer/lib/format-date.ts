@@ -27,6 +27,19 @@ export function formatLocalDate(d: LocalDate | null): string | null {
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+/**
+ * '2026-12-14' → 'Week of Dec 14' — what a past week is called on its cards.
+ *
+ * The date alone is how the weekly strip labels the same week, so the two read
+ * as one thing. The year appears only when it is not the current week's own:
+ * the arrows go back to the first week there is, and in a second year of
+ * history "Week of Dec 14" names two different weeks.
+ */
+export function formatWeekOf(weekStart: LocalDate, currentWeekStart: LocalDate): string {
+  const sameYear = weekStart.slice(0, 4) === currentWeekStart.slice(0, 4);
+  return `Week of ${sameYear ? formatMonthDay(weekStart) : formatLocalDate(weekStart)}`;
+}
+
 /** '2025-08-18' → 'Aug 2025'. The heatmap's "tracked since" line. */
 export function formatMonthYear(d: LocalDate | null): string | null {
   if (d === null) return null;

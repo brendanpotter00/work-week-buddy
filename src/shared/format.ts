@@ -329,6 +329,11 @@ export function formatWeekDelta(thisWeek: number | null, lastWeek: number | null
   return formatDelta(thisWeek, lastWeek, "last week");
 }
 
+/** The same line for a finished week, where "last week" would name the wrong one. */
+export function formatPastWeekDelta(week: number | null, weekBefore: number | null): string | null {
+  return formatDelta(week, weekBefore, "the week before");
+}
+
 /**
  * '+1.2h vs yesterday' — the Today card's sub-line, the same shape "This week"
  * carries beside it.

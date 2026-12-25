@@ -114,11 +114,11 @@ One page. Notion-flavored, light and dark. Reads the local mirror only, so it pa
 It shows:
 
 - **Live status** — working or idle, current interval length, which machine, when the last signal was
-- **This week** — total hours, average interval length, longest interval, days worked
-- **All time** — average interval, longest ever, average week
+- **This week** — total hours and the change from the week before, with arrows to step back through earlier weeks, as far as the first week with data
+- **All time** — average interval
 - **Activity heatmap** — hours per day, 12 months, GitHub-style squares, 5 shades
-- **This week bar chart** — seven bars
-- **By machine** — hours per machine this week, with meeting hours and jiggler hours broken out
+- **This week bar chart** — seven bars, for the week the arrows are on
+- **By machine** — hours per machine for that same week, with meeting hours and jiggler hours broken out
 
 Empty/first-run state renders every card at full size with `—`, so the grid does not reflow when data arrives.
 

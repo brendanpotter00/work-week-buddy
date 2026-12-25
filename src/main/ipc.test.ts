@@ -21,7 +21,8 @@ import { disposeIpc, isTrustedSenderUrl, pushToAllWindows, registerIpcHandlers }
 import { privacyPaneUrl } from "./onboarding";
 import { APP_ORIGIN } from "./protocol";
 import { IDLE_TIMEOUT_MIN_RANGE } from "../shared/constants";
-import { DEFAULT_METRICS_POLICY, INVOKE_CHANNELS } from "../shared/ipc-types";
+import { DEFAULT_METRICS_POLICY, INVOKE_CHANNELS, type WeekView } from "../shared/ipc-types";
+import { seed } from "../../test/fakes/seed-db";
 import { MIN, T0, fakeSettings, makeHarness, type Harness } from "../../test/helpers/runtime";
 import type { SettingsStore } from "./settings";
 
@@ -113,6 +114,23 @@ describe("the handlers", () => {
     };
     expect(metrics.weekBars).toHaveLength(7);
     expect(metrics.week.hours).toBeNull();
+  });
+
+  it("answers the week arrows with the week they asked for", async () => {
+    h = await makeHarness();
+    await register();
+    seed(h.db, [
+      { id: "a", machineId: "machine-a", start: "2023-10-31T09:00:00Z", end: "2023-10-31T12:00:00Z" },
+      { id: "b", machineId: "machine-a", start: "2023-11-07T09:00:00Z", end: "2023-11-07T10:00:00Z" },
+    ]);
+
+    const view = (await invoke("wwb:metrics:week", {
+      policy: DEFAULT_METRICS_POLICY,
+      weekStart: "2023-10-30",
+    })) as WeekView;
+
+    expect(view.weekStart).toBe("2023-10-30");
+    expect(view.week.hours).toBe(3);
   });
 
   it("opens the right Privacy pane", async () => {

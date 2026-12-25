@@ -1,6 +1,6 @@
 /**
- * The six metric queries from `docs/DATA_MODEL.md`, each behind a typed
- * function, plus the honesty widget.
+ * The metric queries from `docs/DATA_MODEL.md`, each behind a typed function,
+ * plus the honesty widget.
  *
  * Two rules hold everywhere in this file:
  *
@@ -15,7 +15,7 @@
  */
 import type { DatabaseSync } from "node:sqlite";
 import { n, nOrZero, s, type Row } from "./coerce";
-import { addDays, localDateOf, weekBounds } from "./dates";
+import { addDays, localDateOf, weekBounds, type WeekBounds } from "./dates";
 import { num, policyCte, type Policy } from "./policy";
 
 /** The heatmap window: a full year plus the partial week. */
@@ -29,7 +29,17 @@ export function hoursThisWeek(
   tz: string,
   nowMs = Date.now(),
 ): number {
-  const wk = weekBounds(nowMs, tz, p.weekStart);
+  return hoursInWeek(db, p, weekBounds(nowMs, tz, p.weekStart));
+}
+
+/**
+ * Query 1 for ANY week, named by its bounds rather than by an instant inside it.
+ *
+ * Stepping back through weeks has to happen on civil dates. "Now minus seven
+ * days" is 168 hours, and across a DST change that lands an hour into the wrong
+ * week for the first or last hour of a Monday — a wrong total, with no error.
+ */
+export function hoursInWeek(db: DatabaseSync, p: Policy, wk: WeekBounds): number {
   const row = db
     .prepare(
       `${policyCte(p)}
@@ -71,27 +81,8 @@ export interface AvgInterval {
   readonly n: number;
 }
 
-/** 2) AVERAGE INTERVAL LENGTH — over raw intervals, NOT merged islands. The
+/** 2) AVERAGE INTERVAL LENGTH, ALL TIME — over raw intervals, NOT merged islands. The
  *  interval is the unit; merging would blend two machines into one "interval". */
-export function avgIntervalThisWeek(
-  db: DatabaseSync,
-  p: Policy,
-  tz: string,
-  nowMs = Date.now(),
-): AvgInterval {
-  const wk = weekBounds(nowMs, tz, p.weekStart);
-  const row = db
-    .prepare(
-      `${policyCte(p)}
-       SELECT ROUND(AVG(duration_s + grace_s) / 60.0, 1) AS avg_interval_min,
-              COUNT(*)                                   AS n_intervals
-       FROM v_countable
-       WHERE local_date >= ? AND local_date < ?`,
-    )
-    .get(wk.from, wk.toExclusive) as Row | undefined;
-  return { minutes: nOrZero(row, "avg_interval_min"), n: nOrZero(row, "n_intervals") };
-}
-
 export function avgIntervalAllTime(db: DatabaseSync, p: Policy): AvgInterval {
   const row = db
     .prepare(
@@ -102,44 +93,6 @@ export function avgIntervalAllTime(db: DatabaseSync, p: Policy): AvgInterval {
     )
     .get() as Row | undefined;
   return { minutes: nOrZero(row, "avg_interval_min"), n: nOrZero(row, "n_intervals") };
-}
-
-export interface Longest {
-  /** Which question won: one machine's own interval, or a merged session. */
-  readonly kind: "single_interval" | "merged_session";
-  readonly hours: number;
-  readonly localDate: string;
-  /** NULL for a merged session — by definition it spans machines. */
-  readonly machineId: string | null;
-}
-
-/** 3) LONGEST INTERVAL — two ways, because they answer different questions.
- *  `null` when nothing is countable yet. */
-export function longestInterval(db: DatabaseSync, p: Policy): Longest | null {
-  const raw = db
-    .prepare(
-      `${policyCte(p)}
-       SELECT 'single_interval' AS kind, machine_id, local_date,
-              ROUND(MAX(duration_s + grace_s)/3600.0, 2) AS hours
-       FROM v_countable
-       UNION ALL
-       SELECT 'merged_session', NULL, local_date, ROUND(MAX(e_ms - s_ms)/3600000.0, 2)
-       -- kind DESC is a tiebreak docs/DATA_MODEL.md does not have. A merged
-       -- island always contains at least one whole interval, so the two
-       -- branches tie whenever nothing actually merged -- and without a
-       -- tiebreak, which of them SQLite returns is arbitrary. On a tie the
-       -- single interval wins, because it can name the machine.
-       FROM v_merged_day GROUP BY local_date ORDER BY hours DESC, kind DESC LIMIT 1`,
-    )
-    .get() as Row | undefined;
-  if (raw === undefined || raw["hours"] === null) return null;
-  const kind = s(raw, "kind");
-  return {
-    kind: kind === "merged_session" ? "merged_session" : "single_interval",
-    hours: n(raw, "hours"),
-    localDate: s(raw, "local_date"),
-    machineId: raw["machine_id"] === null ? null : s(raw, "machine_id"),
-  };
 }
 
 export interface HeatmapDay {
@@ -195,7 +148,11 @@ export function byMachine(
   tz: string,
   nowMs = Date.now(),
 ): MachineHours[] {
-  const wk = weekBounds(nowMs, tz, p.weekStart);
+  return byMachineInWeek(db, p, weekBounds(nowMs, tz, p.weekStart));
+}
+
+/** Query 5 for any week, by its bounds. Same reason as `hoursInWeek()`. */
+export function byMachineInWeek(db: DatabaseSync, p: Policy, wk: WeekBounds): MachineHours[] {
   const rows = db
     .prepare(
       // LEFT JOIN, not JOIN. `docs/DATA_MODEL.md` writes an inner join, but the
