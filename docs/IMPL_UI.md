@@ -756,7 +756,7 @@ export function readCliMode(argv: readonly string[]): CliMode {
 }
 ```
 
-`--selftest` and `--doctor` open the DB **read-only** and never take the single-instance lock, so `scripts/install.sh` can gate on them while the app is already running. `--selftest` posts a tagged jiggle, so it requires Accessibility — run it after the grant, not before.
+`--selftest` and `--doctor` open the DB **read-only** and never take the single-instance lock, so `scripts/install.sh` can gate on them while the app is already running. `--selftest` posts a tagged jiggle, so it has a verdict only once Accessibility and Input Monitoring are granted to whatever launched it — launch it with `open`. Before the grant, those checks report `COULD NOT BE MEASURED`.
 
 ### 1.10 Build config — the two traps
 

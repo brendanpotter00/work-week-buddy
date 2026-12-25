@@ -481,6 +481,22 @@ describe("the degraded state is loud", () => {
     expect(instance().title).not.toBe("—h ⚠︎");
     expect(h.runtime.liveStatus().closedHoursThisWeek).toBe(0.08);
   });
+
+  it("names the lost tap, not a permission, when macOS lists no tap", async () => {
+    // Bug: it said the keyboard was not being tracked and opened Input
+    // Monitoring in System Settings, where the switch was already on.
+    h = await makeHarness();
+    tray = makeTray();
+    h.source.tapMissing = true;
+    h.runtime.onTapLost(Date.now());
+    h.runtime.onWatchdogTick(h.source.probe(), Date.now());
+
+    expect(instance().title).toMatch(/⚠︎$/);
+    expect(instance().tooltip).toMatch(/Input tap was lost/);
+    expect(labels(tray).filter((l) => l.startsWith("⚠︎"))).toEqual([
+      "⚠︎  Input tap was lost — see Doctor…",
+    ]);
+  });
 });
 
 describe("the menu", () => {

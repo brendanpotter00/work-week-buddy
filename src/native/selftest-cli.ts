@@ -10,15 +10,26 @@
  *
  *     npm run selftest
  *     # or, against the installed bundle, which is the grant that actually matters:
- *     "/Applications/Work Week Buddy.app/Contents/MacOS/Work Week Buddy" --selftest
+ *     open -n -W --stderr "$(tty)" "/Applications/Work Week Buddy.app" --args --selftest
  *
  * Dev and prod are different TCC subjects. A green run in dev says nothing about
  * the packaged app, which is why install.sh runs this against the installed
  * bundle as a hard gate.
  *
- * Exit code 0 = every check passed. Anything else = do not ship this build.
+ * `open`, not the binary inside the bundle: macOS judges a process started from
+ * a shell by the permissions of the terminal above it. Measured: one signed
+ * build failed 10 checks as a shell's child and passed all 25 through `open`.
+ *
+ * Exit code 0 = no check failed. Anything else = do not ship this build. A check
+ * that could not be measured is not a failure, and the report says which those are.
  */
-import type { RawSignal, SelfTestCheck, SelfTestReport } from "./types";
+import type {
+  Permissions,
+  RawSignal,
+  RequiredPermission,
+  SelfTestCheck,
+  SelfTestReport,
+} from "./types";
 
 export interface SelfTestCliResult {
   readonly report: SelfTestReport;
@@ -26,12 +37,73 @@ export interface SelfTestCliResult {
 }
 
 /**
+ * The checks that had nothing to judge because this run lacks a permission,
+ * turned from failures into "could not be measured".
+ *
+ * An app that was refused one, or is still waiting for the box to be ticked, is
+ * such a run. Failing it there would skip launch-at-login on every reinstall.
+ *
+ * Only here, never in `selfTest()`: main runs that when the jiggler is switched
+ * on, where a check that proved nothing must still switch the jiggler off.
+ */
+export function excuseMissingPermissions(
+  report: SelfTestReport,
+  held: Pick<Permissions, "listenEvent" | "postEvent" | "axTrusted">,
+): SelfTestReport {
+  const lacks: Record<RequiredPermission, boolean> = {
+    "Input Monitoring": !held.listenEvent,
+    // Either is enough for the jiggle to be posted: see `postJiggle()`.
+    Accessibility: !held.postEvent && !held.axTrusted,
+  };
+  const checks = report.checks.map((c): SelfTestCheck => {
+    const missing = c.ok ? [] : (c.unmeasuredWithout ?? []).filter((p) => lacks[p]);
+    if (missing.length === 0) return c;
+    return {
+      name: c.name,
+      ok: true,
+      inconclusive: true,
+      detail: `could not measure: ${NOT_GRANTED_MARKER} ${missing.join(" or ")}`,
+    };
+  });
+  return { ok: checks.every((c) => c.ok), checks };
+}
+
+/**
+ * What can be judged before macOS has ever asked about this app: every first
+ * install, because the installer's gate comes before the app's first launch.
+ *
+ * Creating the tap, or one `AXIsProcessTrusted()`, makes macOS record a refusal,
+ * and every process after that reads as already refused. Done here, it leaves the
+ * setup window telling a new owner that macOS will not ask again, on the launch
+ * that was meant to ask.
+ */
+export function firstInstallReport(needNothing: readonly SelfTestCheck[]): SelfTestReport {
+  const checks: SelfTestCheck[] = [
+    ...needNothing,
+    {
+      name: "event tap and jiggle",
+      ok: true,
+      inconclusive: true,
+      detail:
+        `could not measure: ${NOT_GRANTED_MARKER} Input Monitoring or Accessibility, ` +
+        "and macOS asks for them once, on the app's first launch",
+    },
+  ];
+  return { ok: checks.every((c) => c.ok), checks };
+}
+
+/**
  * Install the real tap, run the self-test through it, tear it down.
  * A failure to even start is itself a reported check rather than a stack trace:
- * "no Input Monitoring" is the single most likely outcome on a fresh machine and
  * it should read as a failed gate, not as a crash.
  */
 export async function runNativeSelfTest(): Promise<SelfTestCliResult> {
+  const native = await import("./native");
+  if (native.neverAskedForInput()) {
+    const report = firstInstallReport([...native.abiChecks(), ...native.harmlessChecks()]);
+    return { report, exitCode: report.ok ? 0 : 1 };
+  }
+
   const { MacSignalSource } = await import("./mac-source");
   const source = new MacSignalSource();
   const signals: RawSignal[] = [];
@@ -68,12 +140,18 @@ export async function runNativeSelfTest(): Promise<SelfTestCliResult> {
     source.stop();
   }
 
-  const report: SelfTestReport = { ok: checks.every((c) => c.ok), checks };
+  const report = excuseMissingPermissions(
+    { ok: checks.every((c) => c.ok), checks },
+    source.permissions(),
+  );
   return { report, exitCode: report.ok ? 0 : 1 };
 }
 
 /** The marker `scripts/install.sh` greps for. Changing it changes that too. */
 export const INCONCLUSIVE_MARKER = "COULD NOT BE MEASURED";
+
+/** Greped for by `scripts/install.sh` too, to say which reason it was. */
+export const NOT_GRANTED_MARKER = "this run was not granted";
 
 /**
  * The report, as something a person can read.

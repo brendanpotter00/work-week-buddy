@@ -249,7 +249,7 @@ describe("install.sh", () => {
     // The hard gate runs on the INSTALLED binary, and before launch-at-login is
     // wired up, so a failed self-test can never be left running at every login.
     expect(copy).toBeLessThan(selftest);
-    expect(out).toContain('+ "/Applications/Work Week Buddy.app/Contents/MacOS/Work Week Buddy" --selftest');
+    expect(out).toContain('+ open -n -g -W "/Applications/Work Week Buddy.app" --args --selftest');
     expect(selftest).toBeLessThan(doctor);
     expect(doctor).toBeLessThan(agent);
 
@@ -268,8 +268,9 @@ describe("install.sh", () => {
   });
 
   it("gates on the self-test rather than merely running it", () => {
-    // `elif "$APP_BIN" --selftest; then … else … exit 1` — the exit is the gate.
-    expect(src).toMatch(/SELF-TEST FAILED[\s\S]{0,600}exit 1/);
+    // The exit has to be in the same branch as the message: it is the gate.
+    // install-flow.test.ts runs it.
+    expect(src).toMatch(/SELF-TEST FAILED(?:(?!\n {2}el)[\s\S])*\n {4}exit 1/);
   });
 
   it("treats doctor as advisory, and says why", () => {

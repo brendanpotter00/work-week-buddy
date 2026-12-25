@@ -985,15 +985,18 @@ class Runtime implements AppRuntime {
   private degraded(): DegradedReason[] {
     const out: DegradedReason[] = [];
     const p = this.permSnapshot;
-    // `this.status !== null` — A MASK NOBODY READ IS NOT A MASK WITHOUT THE
-    // BITS. `keyboardBitsGranted` comes off the live tap's granted mask, and
-    // before a tap exists there is no mask to be missing anything. Without this
-    // guard the reason is raised in two places it must not be: for the few
-    // milliseconds between the constructor and `start()`, and for the entire
+    // `tapInstalled` — A MASK NOBODY READ IS NOT A MASK WITHOUT THE BITS.
+    // `keyboardBitsGranted` comes off the live tap's granted mask, so with no
+    // tap listed there is no mask to be missing anything: the tap is the fault,
+    // `tap_lost` below names it, and either line here would send the owner to
+    // System Settings over a permission already granted. It also covers a null status:
+    // the few milliseconds between the constructor and `start()`, and the entire
     // life of a `--doctor` process, which installs no tap at all and so
     // reported a healthy Mac as degraded. AGENTS.md silent-failure #16.
-    if (this.status !== null && !p.keyboardBitsGranted) out.push("keyboard_permission_missing");
-    if (p.relaunchRequired) out.push("relaunch_required");
+    if (this.status?.tapInstalled === true) {
+      if (!p.keyboardBitsGranted) out.push("keyboard_permission_missing");
+      if (p.relaunchRequired) out.push("relaunch_required");
+    }
     // `tapDown` and not `status.tapEnabled`: the status only refreshes on the
     // FIVE-MINUTE probe, so a tap that died would have shown a green banner for
     // up to five minutes after the interval was already filed as `tap_lost`.

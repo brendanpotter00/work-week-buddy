@@ -401,7 +401,8 @@ export function App(): React.ReactElement {
   const nowMs = useNowMs(status?.state === "working");
 
   const degraded = status?.degraded ?? [];
-  const keyboardBroken = degraded.includes("keyboard_permission_missing");
+  const inputMissed =
+    degraded.includes("keyboard_permission_missing") || degraded.includes("tap_lost");
 
   // ONE policy for every hours figure on this page, and it is the one the
   // BUNDLE was computed under rather than whatever the settings pane holds
@@ -600,7 +601,7 @@ export function App(): React.ReactElement {
             }
             // The banner is about the tap as it is NOW, so it says nothing
             // about a week that is already over.
-            warn={keyboardBroken && onCurrentWeek}
+            warn={inputMissed && onCurrentWeek}
             action={<WeekStepper view={week} goTo={weekQ.goTo} />}
           />
           {/* TODAY, AND IT IS THE MENU BAR'S NUMBER.
@@ -624,7 +625,7 @@ export function App(): React.ReactElement {
             value={formatHours(todayHours)}
             unit="h"
             sub={metrics ? formatDayDelta(todayHours, yesterdayHours) : null}
-            warn={keyboardBroken}
+            warn={inputMissed}
           />
           <StatCard
             label="Avg interval · all time"

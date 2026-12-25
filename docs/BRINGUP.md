@@ -186,10 +186,17 @@ when a grant mysteriously fails to transfer.
 
 **If it stops at `0. Preconditions`**, go back to step 5.
 
-**If it stops at `5. Self-test (hard gate)`**, do not work around it. The app
-could not prove it can tell its own synthetic jiggle from human input. Left
-running, the jiggler would be counted as work and your week would inflate with
-fake time, silently. Run the command it prints to see which check failed.
+**On a first install, the self-test cannot give a verdict yet.** The app has no
+permissions until step 8, and creating the event tap would use up the one prompt
+it gets there. So the tap and the jiggle are marked `?` and
+`COULD NOT BE MEASURED`, and the install carries on. Get the verdict in step 9.
+
+**If it stops at `5. Self-test (hard gate)`**, do not work around it. Read the
+`FAIL` line: it names the check. If it is one of the round-trip checks, the
+jiggler would be counted as work and your week would inflate with fake time,
+silently. Your terminal's permissions are not the cause, because macOS launches
+the app for this test. `NO SELF-TEST REPORT` means the app never answered: it
+did not launch, or it froze.
 
 **If macOS asks "Terminal wants to control Work Week Buddy"**, say yes. That is
 the clean-quit Apple event for the copy that is already running; without it the
@@ -223,11 +230,13 @@ without an error.
 ### 9. Confirm
 
 ```bash
+open -n -W --stderr "$(tty)" "/Applications/Work Week Buddy.app" --args --selftest
 npm run doctor
 npm run launch-agent status
 ```
 
-**You should see** green on both permissions, a live tap, a passing self-test —
+**You should see** no `FAIL` and no `?` in the self-test, then green on both
+permissions, a live tap, a passing self-test —
 and **`Last cloud write: not configured`**. That last one is correct at this
 point and is a *state*, not a failure: there is no Worker yet, tracking runs at
 full speed, and the rows are safe in the local mirror.
@@ -522,7 +531,7 @@ and at launch; `pull()` runs after every successful flush.
 | Permissions re-prompt after every rebuild | Are both Macs on the same `wwb.p12`? `./scripts/make-signing-cert.sh --show` on each; the SHA-1s must match. Then check the app is actually signed with it: `codesign -dvvv "/Applications/Work Week Buddy.app"` must say `Authority=WWB Local Signing`, **not** `Signature=adhoc`. |
 | System Settings says granted, the app disagrees | The stored grant is against a *different* build. `codesign -d -r- "/Applications/Work Week Buddy.app"` — if it prints `cdhash H"…"` the app is ad-hoc signed and every rebuild broke the grant. Re-run `./scripts/install.sh`, then `tccutil reset ListenEvent com.bpotter.workweekbuddy` and grant it once more. From then on it sticks. |
 | A permission prompt never appears | The row is **denied** (`auth_value = 0`), and macOS asks exactly once per permission per code identity. Nothing the app can do brings the prompt back. Either tick the box in System Settings › Privacy & Security, or `tccutil reset All com.bpotter.workweekbuddy` to make the prompts available again. `npm run doctor` names this explicitly, with the per-service commands. |
-| Hours look too high | `"/Applications/Work Week Buddy.app/Contents/MacOS/Work Week Buddy" --selftest`. A failed jiggle discriminator is the one way this happens silently. |
+| Hours look too high | `open -n -W --stderr "$(tty)" "/Applications/Work Week Buddy.app" --args --selftest`. Use `open`: run directly, the app is judged by your terminal's permissions. A failed jiggle discriminator is the one way this happens silently. |
 | Nothing at login | `npm run launch-agent status`. A plist pointing at a missing app is a login that does nothing. |
 | Sync silent | `npm run doctor`. Over 72 h silent is a hard red, not a warning. |
 | Right totals, wrong machine | Step 12. The machine ids are swapped or unset. |

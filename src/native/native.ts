@@ -36,6 +36,7 @@ import type {
   AccessState,
   Permissions,
   RawSignal,
+  RequiredPermission,
   SelfTestCheck,
   SelfTestReport,
   SignalSink,
@@ -1432,6 +1433,15 @@ function accessState(raw: number): AccessState {
   }
 }
 
+/**
+ * True until macOS has recorded an answer about this app, which is before its
+ * first launch. `permissions()` cannot stand in for this: `AXIsProcessTrusted`
+ * alone makes macOS record a refusal, and the prompt is gone with it.
+ */
+export function neverAskedForInput(): boolean {
+  return accessState(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)) === "unknown";
+}
+
 /** Preflight only. Never prompts. Safe to call from the watchdog. */
 export function permissions(): Permissions {
   return {
@@ -1517,8 +1527,9 @@ export function grantedMask(): bigint | null {
  * granted & KEYBOARD_BITS === KEYBOARD_BITS → all three keyboard bits survived
  * granted & KEYBOARD_BITS === 0n            → Input Monitoring denied → red
  *                                             banner, tracking continues
- * Partial survival has never been observed; anything other than full survival is
- * treated as denied.
+ * Partial survival is what a denial looks like: measured on macOS 26.5.1, keyDown
+ * and keyUp are stripped, flagsChanged stays, and the tap is not enabled.
+ * Anything other than full survival is treated as denied.
  */
 export function keyboardBitsGranted(): boolean {
   const granted = grantedMask();
@@ -1630,7 +1641,14 @@ function timed<T>(fn: () => T): { value: T; ms: number } {
 async function tapRecoveryChecks(): Promise<SelfTestCheck[]> {
   const out: SelfTestCheck[] = [];
   if (!isTapEnabled()) {
-    return [{ name: "tap recovery (M1 gate d)", ok: false, detail: "no live tap to test" }];
+    return [
+      {
+        name: "tap recovery (M1 gate d)",
+        ok: false,
+        detail: "no live tap to test",
+        unmeasuredWithout: ["Input Monitoring"],
+      },
+    ];
   }
   if (!AXIsProcessTrusted() && !CGPreflightPostEventAccess()) {
     return [
@@ -1706,19 +1724,83 @@ async function tapRecoveryChecks(): Promise<SelfTestCheck[]> {
   return out;
 }
 
+/**
+ * ABI sanity. Catches a reordered or mistyped struct before it reads garbage.
+ * Judged on every install, so it must stay clear of any call that asks macOS
+ * for a permission: see `neverAskedForInput()`.
+ */
+export function abiChecks(): SelfTestCheck[] {
+  const size = koffi.sizeof(CGEventTapInformation);
+  return [
+    { name: "CGEventTapInformation is 48 bytes", ok: size === 48, detail: `${size}` },
+    {
+      name: "EVENT_MASK === 0x0FC01CFF",
+      ok: EVENT_MASK === 0x0fc01cffn,
+      detail: `0x${EVENT_MASK.toString(16)}`,
+    },
+  ];
+}
+
+/** The other declarations that need no permission, each called once. Same limit. */
+export function harmlessChecks(): SelfTestCheck[] {
+  // TIMED, not just called. These two walk the CoreMediaIO and CoreAudio device
+  // lists, which are synchronous round trips to `coreaudiod` and the camera
+  // daemon — the most plausible remaining source of a multi-second main-thread
+  // block, and the reason the full probe stays on the five-minute cadence while
+  // the tap check runs every two seconds. A number here is worth more than a
+  // "callable", because the day one of them blocks is the day this line proves
+  // it.
+  const camMs = timed(() => anyCameraInUse());
+  const micMs = timed(() => anyMicInUse());
+  const maskMs = timed(() => grantedMask());
+  // A THROWAWAY assertion. This runs on every jiggler switch-on, so touching the
+  // switch's own would release Keep awake behind its back.
+  const probe = createAssertion("PreventUserIdleDisplaySleep", "Work Week Buddy self-test");
+  const held = assertionExists(probe);
+  releaseAssertion(probe);
+  return [
+    {
+      name: "anyCameraInUse callable",
+      ok: typeof camMs.value === "boolean",
+      detail: `${String(camMs.ms)} ms`,
+    },
+    {
+      name: "anyMicInUse callable",
+      ok: typeof micMs.value === "boolean",
+      detail: `${String(micMs.ms)} ms`,
+    },
+    { name: "grantedMask callable", ok: true, detail: `${String(maskMs.ms)} ms` },
+    {
+      name: "power assertion create+release",
+      ok: held && !assertionExists(probe),
+      detail: "",
+    },
+    {
+      name: "number contract violations === 0",
+      ok: numberContractViolations === 0,
+      detail: String(numberContractViolations),
+    },
+  ];
+}
+
 export async function selfTest(): Promise<SelfTestReport> {
   const checks: SelfTestCheck[] = [];
-  const add = (name: string, ok: boolean, detail = ""): void => {
-    checks.push({ name, ok, detail });
+  const add = (
+    name: string,
+    ok: boolean,
+    detail = "",
+    unmeasuredWithout: readonly RequiredPermission[] = [],
+  ): void => {
+    checks.push({
+      name,
+      ok,
+      detail,
+      ...(ok || unmeasuredWithout.length === 0 ? {} : { unmeasuredWithout }),
+    });
   };
 
-  // 1 ─ ABI sanity. Catches a reordered or mistyped struct before it reads garbage.
-  add(
-    "CGEventTapInformation is 48 bytes",
-    koffi.sizeof(CGEventTapInformation) === 48,
-    `${koffi.sizeof(CGEventTapInformation)}`,
-  );
-  add("EVENT_MASK === 0x0FC01CFF", EVENT_MASK === 0x0fc01cffn, `0x${EVENT_MASK.toString(16)}`);
+  // 1 ─ What needs no permission: half of it now, the rest at the end.
+  checks.push(...abiChecks());
 
   // 2 ─ Permissions, recorded rather than judged.
   const perms = permissions();
@@ -1730,6 +1812,7 @@ export async function selfTest(): Promise<SelfTestReport> {
     "tap present in CGGetEventTapList",
     granted !== null,
     granted === null ? "no tap owned by this pid" : `0x${granted.toString(16)}`,
+    ["Input Monitoring"],
   );
   add(
     "keyboard bits survived",
@@ -1737,6 +1820,7 @@ export async function selfTest(): Promise<SelfTestReport> {
     granted === null
       ? "-"
       : `0x${(granted & KEYBOARD_BITS).toString(16)} of 0x${KEYBOARD_BITS.toString(16)}`,
+    ["Input Monitoring"],
   );
 
   // 4 ─ The round trip: a tagged jiggle must come back identified as ours.
@@ -1761,7 +1845,12 @@ export async function selfTest(): Promise<SelfTestReport> {
     };
   });
   const posted = postJiggle();
-  add("CGEventPost accepted", posted, posted ? "" : "Accessibility not granted — jiggler disabled");
+  add(
+    "CGEventPost accepted",
+    posted,
+    posted ? "" : "Accessibility not granted — jiggler disabled",
+    ["Accessibility"],
+  );
   const seen = posted
     ? await Promise.race([
         arrived,
@@ -1769,22 +1858,36 @@ export async function selfTest(): Promise<SelfTestReport> {
       ])
     : null;
   selfTestSaw = null;
+  const nothingBack: readonly RequiredPermission[] =
+    seen === null ? ["Accessibility", "Input Monitoring"] : [];
 
   add(
     "tagged jiggle round-tripped as ours",
     seen !== null,
     seen === null ? "not seen within 2000 ms" : "seen",
+    nothingBack,
   );
   // M1 gate (c): the typeof assertion, strict, where throwing is safe.
   // AGENTS.md trap #4 — a BigInt here means the ours-vs-theirs comparison is
   // silently false and our own jiggle counts as human input.
-  add("userData read as a number", seen?.userDataType === "number", seen?.userDataType ?? "-");
-  add("srcPid read as a number", seen?.pidType === "number", seen?.pidType ?? "-");
-  add("posted event was kCGEventNull", seen?.type === EventType.Null, String(seen?.type ?? "-"));
+  add(
+    "userData read as a number",
+    seen?.userDataType === "number",
+    seen?.userDataType ?? "-",
+    nothingBack,
+  );
+  add("srcPid read as a number", seen?.pidType === "number", seen?.pidType ?? "-", nothingBack);
+  add(
+    "posted event was kCGEventNull",
+    seen?.type === EventType.Null,
+    String(seen?.type ?? "-"),
+    nothingBack,
+  );
   add(
     "CGEventGetType agrees with the callback's type argument",
     seen !== null && seen.typeFromEvent === seen.type,
     seen === null ? "-" : `${seen.typeFromEvent} vs ${seen.type}`,
+    nothingBack,
   );
   // Proves CGEventGetTimestamp really is nanoseconds and the anchor is sane.
   // If it were mach ticks, every interval would be off by 41.67x.
@@ -1792,6 +1895,7 @@ export async function selfTest(): Promise<SelfTestReport> {
     "timestamp converts to within 2 s of wall clock",
     seen !== null && Math.abs(seen.epochMs - Date.now()) < 2000,
     seen === null ? "-" : `${seen.epochMs - Date.now()} ms`,
+    nothingBack,
   );
 
   // 5 ─ M5 gate (a): the cursor did not move one pixel.
@@ -1818,32 +1922,8 @@ export async function selfTest(): Promise<SelfTestReport> {
   // disables the tap when there is traffic waiting on it.
   for (const check of await tapRecoveryChecks()) checks.push(check);
 
-  // 6 ─ Every remaining declaration, called once, harmlessly.
-  add("CGEventTapIsEnabled", isTapEnabled(), "");
-  // TIMED, not just called. These two walk the CoreMediaIO and CoreAudio device
-  // lists, which are synchronous round trips to `coreaudiod` and the camera
-  // daemon — the most plausible remaining source of a multi-second main-thread
-  // block, and the reason the full probe stays on the five-minute cadence while
-  // the tap check runs every two seconds. A number here is worth more than a
-  // "callable", because the day one of them blocks is the day this line proves
-  // it.
-  const camMs = timed(() => anyCameraInUse());
-  add("anyCameraInUse callable", typeof camMs.value === "boolean", `${String(camMs.ms)} ms`);
-  const micMs = timed(() => anyMicInUse());
-  add("anyMicInUse callable", typeof micMs.value === "boolean", `${String(micMs.ms)} ms`);
-  const maskMs = timed(() => grantedMask());
-  add("grantedMask callable", true, `${String(maskMs.ms)} ms`);
-  // A THROWAWAY assertion. This runs on every jiggler switch-on, so touching the
-  // switch's own would release Keep awake behind its back.
-  const probe = createAssertion("PreventUserIdleDisplaySleep", "Work Week Buddy self-test");
-  const held = assertionExists(probe);
-  releaseAssertion(probe);
-  add("power assertion create+release", held && !assertionExists(probe), "");
-  add(
-    "number contract violations === 0",
-    numberContractViolations === 0,
-    String(numberContractViolations),
-  );
+  add("CGEventTapIsEnabled", isTapEnabled(), "", ["Input Monitoring"]);
+  checks.push(...harmlessChecks());
 
   return { ok: checks.every((c) => c.ok), checks };
 }

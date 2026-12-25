@@ -231,7 +231,21 @@ These are **independent** TCC rows. Having one does not imply the others.
 
 `CGEventPost` **fails silently** without Accessibility — cursor delta 0, no error, no exception. Gate every jiggle on `AXIsProcessTrusted()`. A toggle that appears on but does nothing is the failure mode to design against.
 
-**Honest caveat, unsettled:** every tap created during research inherited the terminal's existing grants, so **the denied path was never exercised**. Worse, which bucket governs keyboard bits is genuinely disputed — Apple's own `CGEvent.h` attributes them to Accessibility, current community and vendor documentation to Input Monitoring. So the app requests **both**, preflights **both**, and decides by inspecting the granted mask rather than trusting either doctrine.
+**The denied path, measured** on macOS 26.5.1 with the app running as the child of a shell that had neither permission: `CGEventTapCreate` returned a port, the tap was listed, its mask was `0xfc010ff` (keyDown and keyUp stripped, flagsChanged kept), `CGEventTapIsEnabled` was false, and the posted jiggle never came back. The same build, launched by macOS minutes later with both permissions granted to the app, had the full `0xfc01cff` and passed all 25 self-test checks.
+
+**So who launches the app decides whose permissions it has.** Started from a shell, it is judged by the terminal. Launched with `open`, Finder or launchd, it is judged as itself. A check of the installed app has to go through `open`, and `open -W` returns 0 whatever the app's exit status was, so the answer has to come out of the app's own output.
+
+**What uses up the one prompt, measured** on a clean macOS runner, one new bundle id per call. After either of the first two, the next launch reads "denied", so the setup window no longer offers to ask:
+
+| Call | What macOS records about an app it has not seen |
+|---|---|
+| `CGEventTapCreate` | Refused for `kTCCServiceListenEvent`, and the Input Monitoring prompt appears |
+| `AXIsProcessTrusted()` | Refused for `kTCCServiceAccessibility`, with no prompt at all |
+| `IOHIDCheckAccess`, `CGPreflight…EventAccess`, `CGGetEventTapList` | Nothing |
+
+So anything that runs before the app's first launch, the installer's self-test above all, may only use the last row.
+
+**Honest caveat, unsettled:** which bucket governs keyboard bits is genuinely disputed — Apple's own `CGEvent.h` attributes them to Accessibility, current community and vendor documentation to Input Monitoring. So the app requests **both**, preflights **both**, and decides by inspecting the granted mask rather than trusting either doctrine.
 
 ---
 
@@ -252,7 +266,7 @@ These are **independent** TCC rows. Having one does not imply the others.
 
 - Literal `kCGEventKeyDown` (type 10) delivery through this tap. Only `kCGEventFlagsChanged` (type 12) was observed, because synthesizing keystrokes would have typed into the owner's active window. Confidence is high and the mask assertion covers the permission half, but the delivery half is inferred.
 - The camera property listener actually firing (§4).
-- The denied-permission path and the first-run prompt flow (§6).
+- The first-run prompt flow past the prompts appearing (§6): nobody has watched a new owner answer them.
 - Sleep and wake behavior end to end. This machine had not slept in 10+ days of retained power logs, so nobody has watched a real lid-close cycle. **This is the most likely source of a post-ship bug.**
 - `kCGEventTapDisabledByUserInput` (`0xFFFFFFFF`) has never been observed at all. The recovery path treats it identically to `ByTimeout` and there is a unit test for that, but no real one has ever been produced on this hardware.
 - **What actually blocked the main thread for 4718 ms** in the owner's `wwb.log` on 2026-08-20. Ruled OUT by measurement: App Nap / Chromium background throttling of the main process (70 s at 25 events/s, dock hidden, no window, nothing focused → worst 1-second-timer gap 8 ms, `setImmediate` never late, zero disable notices), and the camera/mic HAL walk in `probe()` (timed in `--selftest`: 0 ms, 1 ms, 0 ms). The one main-thread block that WAS on the tap path — the inline `drain()` in the callback, which ran a synchronous SQLite write — has been removed. The rest is now instrumented rather than guessed: `worstDrainLagMs` records how long the Node loop was held, and the watchdog names the probe if it takes more than 750 ms.

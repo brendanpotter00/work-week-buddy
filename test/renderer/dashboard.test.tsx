@@ -265,6 +265,18 @@ describe("Today — the card, and the number the menu bar is showing", () => {
     await waitFor(() => expect(cardValue(cardByLabel(container, "Today"))).toBe("7.8"));
     expect(cardByLabel(container, "Today").textContent).toContain("⚠︎");
   });
+
+  it("wears it, and so does This week, when the tap is lost", async () => {
+    // Nothing at all is being recorded, which is worse than typing going missing.
+    installBridge(
+      makeBridge(defaultHandlers(metricsBundle(), liveStatus({ degraded: ["tap_lost"] }))),
+    );
+
+    const { container } = renderApp(<App />);
+    await waitFor(() => expect(cardValue(cardByLabel(container, "Today"))).toBe("7.8"));
+    expect(cardByLabel(container, "Today").textContent).toContain("⚠︎");
+    expect(cardByLabel(container, "This week").textContent).toContain("⚠︎");
+  });
 });
 
 describe("the stat row tiles with no orphan, at every width the window can be", () => {

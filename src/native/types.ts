@@ -154,6 +154,8 @@ export interface Permissions {
   readonly postEventAccess: AccessState;
 }
 
+export type RequiredPermission = "Input Monitoring" | "Accessibility";
+
 export interface SelfTestCheck {
   readonly name: string;
   /**
@@ -184,6 +186,14 @@ export interface SelfTestCheck {
    * softer way to fail.
    */
   readonly inconclusive?: boolean;
+  /**
+   * Set on a failure that had nothing to judge: nothing came back, or the tap
+   * was never live. Any one of these permissions being absent explains it.
+   *
+   * Never set on a wrong answer. A jiggle that came back and was misread is a
+   * fault whatever is granted.
+   */
+  readonly unmeasuredWithout?: readonly RequiredPermission[];
 }
 
 export interface SelfTestReport {

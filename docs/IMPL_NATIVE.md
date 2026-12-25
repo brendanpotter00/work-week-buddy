@@ -1138,11 +1138,11 @@ granted & KEYBOARD_BITS === KEYBOARD_BITS   →  all three keyboard bits survive
 granted & KEYBOARD_BITS === 0n              →  Input Monitoring denied → red banner, tracking continues
 ```
 
-Partial survival has never been observed; treat anything other than full survival as denied.
+Partial survival is what a denial looks like. Measured on macOS 26.5.1, for a process without Input Monitoring: keyDown and keyUp are stripped, flagsChanged stays (`0x1000`), and `CGEventTapIsEnabled` is false. Treat anything other than full survival as denied.
 
 ### The self-test
 
-Runs at boot in the packaged app and as the hard gate in `install.sh` (`--selftest`). It exercises every declaration that is safe to call and asserts the five things that fail silently.
+Runs at boot in the packaged app and as the hard gate in `install.sh` (`--selftest`). It exercises every declaration that is safe to call and asserts the five things that fail silently. The one exception is `--selftest` on an app macOS has never asked about: it runs only `abiChecks()` and `harmlessChecks()`, because `CGEventTapCreate` and `AXIsProcessTrusted` would use up the app's one prompt.
 
 ```ts
 export interface SelfTestCheck { name: string; ok: boolean; detail: string }
