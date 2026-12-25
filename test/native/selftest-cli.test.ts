@@ -11,11 +11,12 @@
  * read as `ok`, because the whole point of the third state is that it did not
  * prove anything.
  */
-import { describe, it, expect } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
   excuseMissingPermissions,
   formatSelfTestReport,
   INCONCLUSIVE_MARKER,
+  runNativeSelfTest,
 } from "../../src/native/selftest-cli";
 import type { SelfTestCheck, SelfTestReport } from "../../src/native/types";
 import { RUN_BY_THE_SHELL } from "../scripts/selftest-reports";
@@ -85,8 +86,8 @@ describe("the rendered report", () => {
   });
 });
 
-// Bug: every first install runs the gate before the app has been granted
-// anything, and ten checks with nothing to judge read as ten faults.
+// Bug: ten checks with nothing to judge read as ten faults, whenever the run
+// lacked a permission.
 describe("a run without its permissions", () => {
   const NONE = { listenEvent: false, postEvent: false, axTrusted: false };
   const BOTH = { listenEvent: true, postEvent: true, axTrusted: true };
@@ -131,6 +132,59 @@ describe("a run without its permissions", () => {
     const judged = excuseMissingPermissions(report([OK, misread]), NONE);
     expect(judged.ok).toBe(false);
     expect(failures(judged)).toEqual(["userData read as a number"]);
+  });
+});
+
+// Bug: the gate runs before the app's first launch, and creating the tap there
+// spent macOS's one prompt. Setup then opened with no "Grant access" to offer.
+describe("a first install, before macOS has asked about the app", () => {
+  const started = vi.fn();
+  let asked: boolean;
+  let abi: SelfTestCheck;
+
+  beforeEach(() => {
+    vi.resetModules();
+    started.mockClear();
+    asked = false;
+    abi = { name: "CGEventTapInformation is 48 bytes", ok: true, detail: "48" };
+    vi.doMock("../../src/native/native", () => ({
+      neverAskedForInput: () => !asked,
+      abiChecks: () => [abi],
+      harmlessChecks: () => [],
+    }));
+    vi.doMock("../../src/native/mac-source", () => ({
+      MacSignalSource: class {
+        start = started;
+        stop(): void {}
+        selfTest = (): Promise<SelfTestReport> => Promise.resolve(RUN_BY_THE_SHELL);
+        permissions = () => ({ listenEvent: false, postEvent: false, axTrusted: false });
+      },
+    }));
+  });
+  afterEach(() => {
+    vi.doUnmock("../../src/native/native");
+    vi.doUnmock("../../src/native/mac-source");
+  });
+
+  it("leaves the tap alone and says the jiggle was not measured", async () => {
+    const { report: judged, exitCode } = await runNativeSelfTest();
+    expect(started).not.toHaveBeenCalled();
+    expect(exitCode).toBe(0);
+    expect(formatSelfTestReport(judged)).toContain(
+      "self-test: 2 checks · 1 ok · 1 COULD NOT BE MEASURED",
+    );
+  });
+
+  it("still fails on a check that needs no permission", async () => {
+    abi = { ...abi, ok: false, detail: "40" };
+    const { exitCode } = await runNativeSelfTest();
+    expect(exitCode).toBe(1);
+  });
+
+  it("creates the tap once macOS has an answer on record", async () => {
+    asked = true;
+    await runNativeSelfTest();
+    expect(started).toHaveBeenCalledOnce();
   });
 });
 

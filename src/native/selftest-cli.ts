@@ -40,9 +40,8 @@ export interface SelfTestCliResult {
  * The checks that had nothing to judge because this run lacks a permission,
  * turned from failures into "could not be measured".
  *
- * Every first install is such a run: the app is granted its permissions on its
- * first launch, after the installer's gate. Failing it there would skip
- * launch-at-login on the run that needs it.
+ * An app that was refused one, or is still waiting for the box to be ticked, is
+ * such a run. Failing it there would skip launch-at-login on every reinstall.
  *
  * Only here, never in `selfTest()`: main runs that when the jiggler is switched
  * on, where a check that proved nothing must still switch the jiggler off.
@@ -70,11 +69,40 @@ export function excuseMissingPermissions(
 }
 
 /**
+ * What can be judged before macOS has ever asked about this app: every first
+ * install, because the installer's gate comes before the app's first launch.
+ *
+ * Creating the tap raises macOS's prompt, once, and every process after that
+ * reads as already refused. Spent here, it leaves the setup window telling a new
+ * owner that macOS will not ask again, on the launch that was meant to ask.
+ */
+export function firstInstallReport(needNothing: readonly SelfTestCheck[]): SelfTestReport {
+  const checks: SelfTestCheck[] = [
+    ...needNothing,
+    {
+      name: "event tap and jiggle",
+      ok: true,
+      inconclusive: true,
+      detail:
+        `could not measure: ${NOT_GRANTED_MARKER} Input Monitoring or Accessibility, ` +
+        "and macOS asks for them once, on the app's first launch",
+    },
+  ];
+  return { ok: checks.every((c) => c.ok), checks };
+}
+
+/**
  * Install the real tap, run the self-test through it, tear it down.
  * A failure to even start is itself a reported check rather than a stack trace:
  * it should read as a failed gate, not as a crash.
  */
 export async function runNativeSelfTest(): Promise<SelfTestCliResult> {
+  const native = await import("./native");
+  if (native.neverAskedForInput()) {
+    const report = firstInstallReport([...native.abiChecks(), ...native.harmlessChecks()]);
+    return { report, exitCode: report.ok ? 0 : 1 };
+  }
+
   const { MacSignalSource } = await import("./mac-source");
   const source = new MacSignalSource();
   const signals: RawSignal[] = [];

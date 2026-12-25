@@ -1433,6 +1433,15 @@ function accessState(raw: number): AccessState {
   }
 }
 
+/**
+ * True until macOS has recorded an answer about this app, which is before its
+ * first launch. `permissions()` cannot stand in for this: `AXIsProcessTrusted`
+ * alone makes macOS record a refusal, and the prompt is gone with it.
+ */
+export function neverAskedForInput(): boolean {
+  return accessState(IOHIDCheckAccess(kIOHIDRequestTypeListenEvent)) === "unknown";
+}
+
 /** Preflight only. Never prompts. Safe to call from the watchdog. */
 export function permissions(): Permissions {
   return {
@@ -1715,6 +1724,65 @@ async function tapRecoveryChecks(): Promise<SelfTestCheck[]> {
   return out;
 }
 
+/**
+ * ABI sanity. Catches a reordered or mistyped struct before it reads garbage.
+ * Judged on every install, so it must stay clear of any call that asks macOS
+ * for a permission: see `neverAskedForInput()`.
+ */
+export function abiChecks(): SelfTestCheck[] {
+  const size = koffi.sizeof(CGEventTapInformation);
+  return [
+    { name: "CGEventTapInformation is 48 bytes", ok: size === 48, detail: `${size}` },
+    {
+      name: "EVENT_MASK === 0x0FC01CFF",
+      ok: EVENT_MASK === 0x0fc01cffn,
+      detail: `0x${EVENT_MASK.toString(16)}`,
+    },
+  ];
+}
+
+/** Every remaining declaration, called once, harmlessly. Asks for nothing either. */
+export function harmlessChecks(): SelfTestCheck[] {
+  // TIMED, not just called. These two walk the CoreMediaIO and CoreAudio device
+  // lists, which are synchronous round trips to `coreaudiod` and the camera
+  // daemon — the most plausible remaining source of a multi-second main-thread
+  // block, and the reason the full probe stays on the five-minute cadence while
+  // the tap check runs every two seconds. A number here is worth more than a
+  // "callable", because the day one of them blocks is the day this line proves
+  // it.
+  const camMs = timed(() => anyCameraInUse());
+  const micMs = timed(() => anyMicInUse());
+  const maskMs = timed(() => grantedMask());
+  // A THROWAWAY assertion. This runs on every jiggler switch-on, so touching the
+  // switch's own would release Keep awake behind its back.
+  const probe = createAssertion("PreventUserIdleDisplaySleep", "Work Week Buddy self-test");
+  const held = assertionExists(probe);
+  releaseAssertion(probe);
+  return [
+    {
+      name: "anyCameraInUse callable",
+      ok: typeof camMs.value === "boolean",
+      detail: `${String(camMs.ms)} ms`,
+    },
+    {
+      name: "anyMicInUse callable",
+      ok: typeof micMs.value === "boolean",
+      detail: `${String(micMs.ms)} ms`,
+    },
+    { name: "grantedMask callable", ok: true, detail: `${String(maskMs.ms)} ms` },
+    {
+      name: "power assertion create+release",
+      ok: held && !assertionExists(probe),
+      detail: "",
+    },
+    {
+      name: "number contract violations === 0",
+      ok: numberContractViolations === 0,
+      detail: String(numberContractViolations),
+    },
+  ];
+}
+
 export async function selfTest(): Promise<SelfTestReport> {
   const checks: SelfTestCheck[] = [];
   const add = (
@@ -1731,13 +1799,8 @@ export async function selfTest(): Promise<SelfTestReport> {
     });
   };
 
-  // 1 ─ ABI sanity. Catches a reordered or mistyped struct before it reads garbage.
-  add(
-    "CGEventTapInformation is 48 bytes",
-    koffi.sizeof(CGEventTapInformation) === 48,
-    `${koffi.sizeof(CGEventTapInformation)}`,
-  );
-  add("EVENT_MASK === 0x0FC01CFF", EVENT_MASK === 0x0fc01cffn, `0x${EVENT_MASK.toString(16)}`);
+  // 1 ─ What needs no permission: half of it now, the rest at the end.
+  checks.push(...abiChecks());
 
   // 2 ─ Permissions, recorded rather than judged.
   const perms = permissions();
@@ -1859,32 +1922,8 @@ export async function selfTest(): Promise<SelfTestReport> {
   // disables the tap when there is traffic waiting on it.
   for (const check of await tapRecoveryChecks()) checks.push(check);
 
-  // 6 ─ Every remaining declaration, called once, harmlessly.
   add("CGEventTapIsEnabled", isTapEnabled(), "", ["Input Monitoring"]);
-  // TIMED, not just called. These two walk the CoreMediaIO and CoreAudio device
-  // lists, which are synchronous round trips to `coreaudiod` and the camera
-  // daemon — the most plausible remaining source of a multi-second main-thread
-  // block, and the reason the full probe stays on the five-minute cadence while
-  // the tap check runs every two seconds. A number here is worth more than a
-  // "callable", because the day one of them blocks is the day this line proves
-  // it.
-  const camMs = timed(() => anyCameraInUse());
-  add("anyCameraInUse callable", typeof camMs.value === "boolean", `${String(camMs.ms)} ms`);
-  const micMs = timed(() => anyMicInUse());
-  add("anyMicInUse callable", typeof micMs.value === "boolean", `${String(micMs.ms)} ms`);
-  const maskMs = timed(() => grantedMask());
-  add("grantedMask callable", true, `${String(maskMs.ms)} ms`);
-  // A THROWAWAY assertion. This runs on every jiggler switch-on, so touching the
-  // switch's own would release Keep awake behind its back.
-  const probe = createAssertion("PreventUserIdleDisplaySleep", "Work Week Buddy self-test");
-  const held = assertionExists(probe);
-  releaseAssertion(probe);
-  add("power assertion create+release", held && !assertionExists(probe), "");
-  add(
-    "number contract violations === 0",
-    numberContractViolations === 0,
-    String(numberContractViolations),
-  );
+  checks.push(...harmlessChecks());
 
   return { ok: checks.every((c) => c.ok), checks };
 }
