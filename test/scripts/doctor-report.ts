@@ -18,6 +18,11 @@ const DAY = 24 * HOUR;
 export const GREEN: DoctorReport = {
   generatedAtMs: NOW - 2_000,
   allGreen: true,
+  keepAwake: {
+    saved: false,
+    policy: { screenSaverIdleS: 600, autoLogoutS: null, managedScreenLock: false },
+    recentLog: [],
+  },
   app: {
     version: "0.1.0",
     electron: "43.4.1",

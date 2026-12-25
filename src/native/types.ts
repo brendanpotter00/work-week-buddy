@@ -235,8 +235,13 @@ export interface SignalSource {
   restart(): NativeStatus;
   /** Post one stamped null event. False (and nothing posted) without Accessibility. */
   jiggle(): boolean;
-  /** One power assertion, or release it. Idempotent. Never a work signal. */
+  /**
+   * Hold the keep-awake assertions, or release them. Idempotent, and on again
+   * replaces any that macOS lost. Throws on a refusal. Never a work signal.
+   */
   setKeepAwake(on: boolean): void;
+  /** Whether macOS still has them. */
+  keepAwakeActive(): boolean;
   permissions(): Permissions;
   requestPermissions(opts: { prompt: boolean }): Permissions;
   selfTest(): Promise<SelfTestReport>;

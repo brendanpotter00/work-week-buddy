@@ -819,7 +819,7 @@ npm run build && "…/Work Week Buddy.app/Contents/MacOS/Work Week Buddy" --gate
 Expect:
 
 ```
-GATE m5.d PASS  pmset -g assertions: 1 assertion named 'Work Week Buddy — keep awake'
+GATE m5.d PASS  pmset -g assertions: 2 assertions named 'Work Week Buddy keep-awake'
 GATE m5.d PASS  after release: 0 assertions with that name
 ```
 

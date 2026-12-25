@@ -13,7 +13,12 @@ import { FakeSignalSource } from "../../src/native";
 import { DEFAULT_POLICY, openDb, type Policy } from "../../src/store";
 import { createRuntime, type AppRuntime, type RuntimeChange } from "../../src/main/runtime";
 import type { SyncSeam } from "../../src/main/sync-seam";
-import type { AutostartState, CodesignState, SelfTestResult } from "../../src/shared/ipc-types";
+import type {
+  AutostartState,
+  CodesignState,
+  PowerPolicy,
+  SelfTestResult,
+} from "../../src/shared/ipc-types";
 import type { MainSettings } from "../../src/main/settings";
 import { SETTINGS_DEFAULTS } from "../../src/main/settings";
 
@@ -53,11 +58,16 @@ export async function makeHarness(
     codesign?: CodesignState;
     isPackaged?: boolean;
     osVersion?: string;
+    /** `settings.json`, shared between two harnesses to stand for a relaunch. */
+    settings?: ReturnType<typeof fakeSettings>;
+    source?: FakeSignalSource;
+    powerPolicy?: PowerPolicy;
   } = {},
 ): Promise<Harness> {
   const policy: Policy = { ...DEFAULT_POLICY, ...over.policy };
   const db = openDb(":memory:", policy);
-  const source = new FakeSignalSource();
+  const source = over.source ?? new FakeSignalSource();
+  const settings = over.settings ?? fakeSettings();
   let n = 0;
   // In memory, but REAL: production keeps this in `settings.json` so the
   // settings pane can say when the jiggler self-test last passed. Wiring it
@@ -76,6 +86,13 @@ export async function makeHarness(
     // Deterministic ids: a failing case is reproducible and row order is stable.
     newId: () => `iv-${n++}`,
     jigglerIntervalMs: over.jigglerIntervalMs ?? 30_000,
+    keepAwakeStore: {
+      read: () => settings.get("keepAwake"),
+      write: (on) => settings.set("keepAwake", on),
+    },
+    ...(over.powerPolicy === undefined
+      ? {}
+      : { powerPolicy: () => Promise.resolve(over.powerPolicy as PowerPolicy) }),
     selfTestStore: {
       read: () => selfTest,
       write: (r) => {

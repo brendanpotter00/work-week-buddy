@@ -306,7 +306,11 @@ export function useToggles(): TogglesQuery {
           setLocal(t);
           setError(null);
         },
-        (e: unknown) => setError(messageOf(e)),
+        (e: unknown) => {
+          setError(messageOf(e));
+          // The guess was wrong; a switch left on would claim what did not happen.
+          void ipc.toggles().then(setLocal, () => undefined);
+        },
       );
     },
     [],

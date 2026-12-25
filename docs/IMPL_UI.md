@@ -123,7 +123,7 @@ export interface AppRuntime {
    *  - jiggler on/off  → the interval boundary is committed to `work_interval`
    *                       and the successor interval is open (or none, if idle)
    *  - paused = true   → the open interval is closed with end_reason='paused'
-   *  - keepAwake       → the IOPMAssertion is created/released
+   *  - keepAwake       → the IOPMAssertions are created/released and the choice saved
    * Never fire-and-forget: the tray reads liveStatus() immediately afterwards.
    */
   setToggle(change: ToggleChange): Promise<Toggles>
@@ -338,11 +338,10 @@ function wirePowerMonitor(): void {
     tray?.refresh("unlock")
   })
 
-  // macOS delivers this on logout/restart/shutdown. There is no reliable
-  // preventDefault here on darwin, so keep the handler short and synchronous-ish.
+  // Only an announcement, and it can still be cancelled: journal and flush,
+  // never stop(). A shutdown that goes through quits the app, and quit stops it.
   powerMonitor.on("shutdown", () => {
-    quitting = true
-    void runtime?.stop("shutdown").finally(() => app.exit(0))
+    void runtime?.onShutdown(Date.now())
   })
 }
 
@@ -367,7 +366,7 @@ process.on("uncaughtException", (err) => {
 | `resume` | Only if the deadline passed while asleep | `sleep` (not `idle_timeout` — the distinction is diagnostic and free) | re-reads camera/mic levels, re-checks tap health, flush, pull, tray refresh |
 | `lock-screen` | **No** — matches Slack, PRD §3.2 | — | journal only |
 | `unlock-screen` | No | — | re-evaluate deadline, tray refresh |
-| `shutdown` | Yes | `shutdown` | — |
+| `shutdown` | **No** — it can be cancelled | — | journals and flushes; `before-quit` does the teardown |
 | `before-quit` | Yes | `app_quit` | 4 s timeout then hard exit |
 | jiggler toggle | Yes, then reopens | `paused`? **no** — see §3.5 | writes a homogeneous row |
 | pause toggle on | Yes | `paused` | |
@@ -3112,7 +3111,7 @@ The rows below are the launched-app cases that are still **not** built.
 |---|---|---|
 | `H01` | Turn the jiggler on with display sleep at 1 minute. Watch for 10 minutes. | The display does not sleep **and the cursor never moves one pixel.** M5 (a) |
 | `H02` | Type during `H01`. | The typing lands in an interval marked jiggler-covered. M5 (b) |
-| `H03` | `pmset -g assertions` with keep-awake on, then off. | Exactly one assertion, then none. M5 (d) |
+| `H03` | `pmset -g assertions` with keep-awake on, then off. | One display and one system idle-sleep assertion, then neither. M5 (d) |
 | `H04` | Remove the app from Input Monitoring in System Settings while it runs. | Within 5 minutes: red banner, `⚠︎` in the tray title, alert icon. M5 (c) |
 | `H05` | Build, install, screenshot the dashboard in **the built app** in both themes. | Matches `design/mockup-notion-warm-*.png`. M6 (f) |
 | `H06` | Open DevTools in the built app. | No console errors; no CSP violations. M6 (e) |

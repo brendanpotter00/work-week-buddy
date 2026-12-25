@@ -398,6 +398,25 @@ function localRows(r: DoctorReport): Invariant {
   return { id: "rows", label: "Local rows", level: "ok", detail: body };
 }
 
+function keepAwake(r: DoctorReport): Invariant {
+  const k = r.keepAwake;
+  const p = k.policy;
+  const minutes = (s: number | null): string => (s === null ? "not set" : `${String(Math.round(s / 60))} min`);
+  const facts =
+    p === null
+      ? "screen saver and auto logout unread"
+      : `screen saver idle ${minutes(p.screenSaverIdleS)}, auto logout ${minutes(p.autoLogoutS)}` +
+        (p.managedScreenLock ? ", screen lock managed by a company profile" : "");
+  const last = k.recentLog.at(-1);
+  return {
+    id: "keep-awake",
+    label: "Keep awake",
+    // Only auto logout beats a held assertion, so only it is worth a warning.
+    level: k.saved && p !== null && p.autoLogoutS !== null ? "warn" : "ok",
+    detail: `switch ${k.saved ? "on" : "off"}, ${facts}${last === undefined ? "" : ` · ${last}`}`,
+  };
+}
+
 /** Pure. The whole point of this file: a report in, a verdict out. */
 export function evaluate(report: DoctorReport, nowMs: number): Invariant[] {
   return [
@@ -410,6 +429,7 @@ export function evaluate(report: DoctorReport, nowMs: number): Invariant[] {
     fingerprint(report),
     backup(report, nowMs),
     localRows(report),
+    keepAwake(report),
   ];
 }
 

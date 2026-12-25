@@ -109,7 +109,10 @@ export interface LiveStatus {
 
 export interface Toggles {
   jiggler: boolean;
+  /** False while macOS refuses the assertion, even though the owner asked. */
   keepAwake: boolean;
+  /** What can still sleep or lock this Mac, or why the switch is off. */
+  keepAwakeNotes: string[];
   paused: boolean;
   /** false ⇒ the jiggler switch must render DISABLED with a reason, never merely unchecked */
   jigglerAvailable: boolean;
@@ -408,9 +411,25 @@ export interface CodesignState {
   valid: boolean | null;
 }
 
+/** Rules on this Mac that bear on sleep and locking. Null means none set. */
+export interface PowerPolicy {
+  screenSaverIdleS: number | null;
+  autoLogoutS: number | null;
+  /** A company profile manages the screen saver and its lock. */
+  managedScreenLock: boolean;
+}
+
 export interface DoctorReport {
   generatedAtMs: number;
   allGreen: boolean;
+  keepAwake: {
+    /** The saved switch, which is what the next start restores. */
+    saved: boolean;
+    /** Null when this process could not read them. */
+    policy: PowerPolicy | null;
+    /** The newest keep-awake lines the running app logged. */
+    recentLog: string[];
+  };
   app: {
     version: string;
     electron: string;

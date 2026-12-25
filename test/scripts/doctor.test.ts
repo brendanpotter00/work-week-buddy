@@ -49,7 +49,7 @@ function detail(patch: Parameters<typeof report>[0], id: string): string {
   return found.detail;
 }
 
-describe("evaluate — the nine invariants", () => {
+describe("evaluate — the invariants", () => {
   it("reports one line per invariant, in a stable order", () => {
     expect(evaluate(GREEN, NOW).map((i) => i.id)).toEqual([
       "input-monitoring",
@@ -61,6 +61,7 @@ describe("evaluate — the nine invariants", () => {
       "fingerprint",
       "backup",
       "rows",
+      "keep-awake",
     ]);
   });
 
@@ -376,14 +377,14 @@ describe("rendering", () => {
 
   it("prints one line per invariant plus a summary", () => {
     const out = render(GREEN, evaluate(GREEN, NOW), { color: false, nowMs: NOW });
-    expect(out.match(/\[ ok \]/g)?.length).toBe(9);
-    expect(out).toContain("9 ok · 0 warning(s) · 0 failed");
+    expect(out.match(/\[ ok \]/g)?.length).toBe(10);
+    expect(out).toContain("10 ok · 0 warning(s) · 0 failed");
   });
 
   it("counts the reds in the summary", () => {
     const r = report({ tap: { created: false }, permissions: { accessibility: "denied" } });
     const out = render(r, evaluate(r, NOW), { color: false, nowMs: NOW });
-    expect(out).toContain("7 ok · 1 warning(s) · 1 failed");
+    expect(out).toContain("8 ok · 1 warning(s) · 1 failed");
     expect(out).toMatch(/\[FAIL\] Event tap/);
   });
 

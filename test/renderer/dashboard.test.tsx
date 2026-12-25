@@ -812,6 +812,27 @@ describe("toggles", () => {
     });
   });
 
+  // Intent: a refused switch goes back, so it never claims what did not happen.
+  it("puts the keep awake switch back when macOS refuses it", async () => {
+    const bridge = makeBridge({
+      ...defaultHandlers(metricsBundle()),
+      "wwb:toggles:set": () => {
+        throw new Error("native: IOPMAssertionCreateWithName rc=-1");
+      },
+    });
+    installBridge(bridge);
+
+    const { container } = renderApp(<App />);
+    const keepAwake = (): HTMLButtonElement =>
+      container.querySelector<HTMLButtonElement>('[aria-label="Keep awake"]')!;
+    await waitFor(() => expect(keepAwake()).toBeTruthy());
+    await act(async () => {
+      keepAwake().click();
+    });
+    await waitFor(() => expect(container.textContent).toContain("rc=-1"));
+    expect(keepAwake().getAttribute("aria-checked")).toBe("false");
+  });
+
   it("disables the jiggler switch when main says it is unavailable", async () => {
     const handlers = defaultHandlers(metricsBundle());
     const bridge = makeBridge({
@@ -819,6 +840,7 @@ describe("toggles", () => {
       "wwb:toggles:get": () => ({
         jiggler: false,
         keepAwake: false,
+        keepAwakeNotes: [],
         paused: false,
         jigglerAvailable: false,
         jigglerUnavailableReason: "Accessibility is not granted",

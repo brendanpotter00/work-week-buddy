@@ -16,7 +16,8 @@ import type { App, PowerMonitor } from "electron";
 import { createSignalSource, type SignalSource } from "../native";
 import { DEFAULT_POLICY, defaultDbPath, openDb, type Policy } from "../store";
 import type { SyncConfigState, SyncTestResult } from "../shared/ipc-types";
-import { log } from "./log";
+import { log, recentLogLines } from "./log";
+import { readPowerContext, readPowerPolicy } from "./power-facts";
 import { createMachineNaming, type MachineNaming } from "./device-name";
 import { verifyLaunchAgent } from "./autostart";
 import { readCodesign } from "./codesign";
@@ -65,7 +66,6 @@ export interface PowerDeps {
   /** The wake half of the sync lifecycle: flush, pull, heartbeat, weekly pass. */
   sync?: Pick<SyncService, "runCycle"> | null;
   now?: () => number;
-  onShutdown?: () => void;
 }
 
 /**
@@ -78,7 +78,7 @@ export interface PowerDeps {
  * | `resume` | only if the deadline passed while asleep, and then AT THE PRE-SLEEP SIGNAL | re-reads levels, flushes, refreshes the tray |
  * | `lock-screen` | **no** — matches Slack, PRD §3.2 | journal only |
  * | `unlock-screen` | no | re-evaluates the deadline |
- * | `shutdown` | yes | stop() then exit |
+ * | `shutdown` | **no** — it can be cancelled | journals and flushes; quit does the teardown |
  */
 export function wirePowerMonitor(deps: PowerDeps): void {
   const now = deps.now ?? Date.now;
@@ -119,10 +119,10 @@ export function wirePowerMonitor(deps: PowerDeps): void {
     deps.tray?.refresh("unlock");
   });
 
-  // macOS delivers this on logout/restart/shutdown. There is no reliable
-  // preventDefault on darwin, so keep the handler short.
+  // Never `stop()` here. It removes the event tap and releases Keep awake, and
+  // a cancelled shutdown leaves the process alive to run without either.
   deps.powerMonitor.on("shutdown", () => {
-    void deps.runtime.stop("app_quit").finally(() => deps.onShutdown?.());
+    void deps.runtime.onShutdown(now());
   });
 }
 
@@ -464,6 +464,15 @@ export async function createCoreServices(opts: {
         await opts.settings.set("lastSelfTest", result);
       },
     },
+    keepAwakeStore: {
+      read: () => opts.settings.get("keepAwake"),
+      write: async (on) => {
+        await opts.settings.set("keepAwake", on);
+      },
+    },
+    powerPolicy: () => readPowerPolicy(),
+    powerContext: () => readPowerContext(),
+    keepAwakeLog: () => recentLogLines("keep-awake:", 20),
     // ── THE TWO IDENTITY READS ────────────────────────────────────────────
     // Passed as thunks, so nothing here runs until `doctor()` is called — and
     // `doctor()` is never on the boot path. Both shell out; neither can raise

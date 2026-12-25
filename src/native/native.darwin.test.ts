@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { describe, it, expect } from "vitest";
 
 /**
@@ -84,21 +85,32 @@ describe.skipIf(process.platform !== "darwin")("native.ts declarations, on macOS
     expect(keyboardBitsGranted()).toBe(false);
   });
 
-  it("creates and releases exactly one power assertion", async () => {
-    const { setKeepAwake, keepAwakeActive } = await import("./native");
-    // IOPMAssertionCreateWithName needs no permission, so this is the one part
-    // of the native layer that can be asserted end to end here. `pmset -g
-    // assertions` showing exactly one row is gate m5.d, run by a human.
-    expect(keepAwakeActive()).toBe(false);
+  // Bug: turning the jiggler on released Keep awake while its switch still
+  // showed on. Asked of `pmset`, not of our own variable, which is why
+  // this file used to stay green through it.
+  it("keeps the switch's two assertions through the jiggler's self-test", async () => {
+    const { setKeepAwake, keepAwakeActive, selfTest } = await import("./native");
+    const held = (): string[] =>
+      execFileSync("/usr/bin/pmset", ["-g", "assertions"], { encoding: "utf8" })
+        .split("\n")
+        .filter((l) => l.includes(`pid ${String(process.pid)}(`))
+        .filter((l) => l.includes("Work Week Buddy keep-awake"))
+        .map((l) => /Prevent\w+/.exec(l)?.[0] ?? l)
+        .sort();
+    const both = ["PreventUserIdleDisplaySleep", "PreventUserIdleSystemSleep"];
+
+    expect(held()).toEqual([]);
     setKeepAwake(true);
-    expect(keepAwakeActive()).toBe(true);
-    setKeepAwake(true); // idempotent: never a second assertion
+    setKeepAwake(true); // idempotent: never a second pair
+    expect(held()).toEqual(both);
+    await selfTest();
+    expect(held()).toEqual(both);
     expect(keepAwakeActive()).toBe(true);
     setKeepAwake(false);
-    expect(keepAwakeActive()).toBe(false);
     setKeepAwake(false); // and releasing twice is a no-op, not a crash
+    expect(held()).toEqual([]);
     expect(keepAwakeActive()).toBe(false);
-  });
+  }, 30_000);
 
   it("clamps a converted event timestamp forward only", async () => {
     const { reanchorClock, eventEpochMs } = await import("./native");

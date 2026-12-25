@@ -171,6 +171,7 @@ export function toggles(over: Partial<Toggles> = {}): Toggles {
   return {
     jiggler: false,
     keepAwake: false,
+    keepAwakeNotes: [],
     paused: false,
     jigglerAvailable: true,
     jigglerUnavailableReason: null,
@@ -477,6 +478,11 @@ export function doctorReport(over: Partial<DoctorReport> = {}): DoctorReport {
   return {
     generatedAtMs: now,
     allGreen: true,
+    keepAwake: {
+      saved: false,
+      policy: { screenSaverIdleS: 600, autoLogoutS: null, managedScreenLock: false },
+      recentLog: [],
+    },
     app: {
       version: "0.1.0",
       electron: "43.4.1",
