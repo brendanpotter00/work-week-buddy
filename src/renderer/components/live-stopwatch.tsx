@@ -70,6 +70,8 @@ export function LiveStopwatch({
 }): React.ReactElement {
   const view = stopwatchView(status, policy, nowMs);
   const today = status ? hoursToday(status, policy, nowMs) : null;
+  const beganEarlier =
+    status !== null && status.openedOn !== null && status.openedOn < status.today;
 
   return (
     <section
@@ -138,9 +140,15 @@ export function LiveStopwatch({
             a session lasts and would sit there saying "closed sessions only"
             about a session that is in fact being counted. The jiggler is the
             one exclusion that cannot go stale — toggling it IS an interval
-            boundary and does push — so it is the only one this line reports. */}
-        <div className="mt-2 text-xs text-muted-foreground">
-          {view.tone === "uncounted" ? "not counting this session" : "counted so far"}
+            boundary and does push. The other thing this line reports is a
+            session from before midnight: a running clock over a Today of 0.0
+            reads as a broken counter unless something says where the time goes. */}
+        <div data-slot="stopwatch-today-note" className="mt-2 text-xs text-muted-foreground">
+          {view.tone === "uncounted"
+            ? "not counting this session"
+            : beganEarlier
+              ? "this session counts on the day it started"
+              : "counted so far"}
         </div>
       </div>
     </section>

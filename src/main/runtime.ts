@@ -54,7 +54,7 @@ import {
   type Policy,
 } from "../store";
 import { DEFAULTS } from "../shared/constants";
-import { localDateOf } from "../store/dates";
+import { localDateOf, weekBounds } from "../store/dates";
 import type {
   AutostartState,
   CodesignState,
@@ -896,7 +896,8 @@ class Runtime implements AppRuntime {
   liveStatus(): LiveStatus {
     const nowMs = this.now();
     const open = this.state.open;
-    const hours = this.closedHours(nowMs);
+    const today = localDateOf(nowMs, this.o.tz);
+    const hours = this.closedHours(nowMs, today);
     const held: HoldKind | null = open === null ? null : this.heldBy();
 
     return {
@@ -916,6 +917,9 @@ class Runtime implements AppRuntime {
       machineLabel: this.o.machineLabel?.() ?? "",
       closedHoursThisWeek: hours.week,
       closedHoursToday: hours.today,
+      today,
+      weekStart: weekBounds(nowMs, this.o.tz, this.o.policy.weekStart).from,
+      openedOn: open === null ? null : localDateOf(open.startedAtMs, this.o.tz),
       jigglerOnForOpenInterval: open !== null && this.state.jiggler,
       degraded: this.degraded(),
     };
@@ -936,8 +940,10 @@ class Runtime implements AppRuntime {
    * Closed, countable hours. `null` (not `0`) until the first row exists: `—`
    * means "no data" and `0` means "zero hours", and they are different pixels.
    */
-  private closedHours(nowMs: number): { week: number | null; today: number | null } {
-    const today = localDateOf(nowMs, this.o.tz);
+  private closedHours(
+    nowMs: number,
+    today: LocalDate,
+  ): { week: number | null; today: number | null } {
     const key = `${today}|${this.rowVersion}`;
     if (this.hoursCache?.key === key) return this.hoursCache;
     let week: number | null = null;

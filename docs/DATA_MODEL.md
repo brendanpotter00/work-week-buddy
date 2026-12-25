@@ -243,7 +243,7 @@ SELECT (SELECT SUM(duration_s + grace_s)/3600.0 FROM v_countable  WHERE local_da
        (SELECT SUM(e_ms - s_ms)/3600000.0       FROM v_merged_day WHERE local_date = :d) AS union_h;
 ```
 
-**Documented simplification:** each interval is attributed wholly to the `local_date` of its `started_at_ms`, so a session crossing local midnight lands entirely on the earlier day. Deliberate — the unit is the *work session*. Splitting at midnight is a query-time variant (a recursive CTE) needing no schema change.
+**Documented simplification:** each interval is attributed wholly to the `local_date` of its `started_at_ms`, so a session crossing local midnight lands entirely on the earlier day. Deliberate — the unit is the *work session*. The menu bar and the dashboard's Today card file a session that is still running the same way, so closing it moves no hours from one day to another. Splitting at midnight is a query-time variant (a recursive CTE) needing no schema change.
 
 ## Backups — four layers, zero commands to type
 

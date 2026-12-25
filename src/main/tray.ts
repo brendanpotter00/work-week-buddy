@@ -16,7 +16,8 @@
  *    exactly what the close rule will write. `creditedOpenMs()` does this once,
  *    for the tray and the dashboard both.
  * 2. The open interval contributes NOTHING when it will not be countable — the
- *    same `v_countable` filters, applied to the row that does not exist yet.
+ *    same `v_countable` filters, applied to the row that does not exist yet —
+ *    and nothing to a day or week it did not start in.
  * 3. "Frozen" means the minute timer DOES NOT EXIST, not that it ticks and
  *    no-ops. While frozen a one-shot day-rollover timer is armed instead;
  *    without it an idle midnight leaves YESTERDAY's total on the menu bar

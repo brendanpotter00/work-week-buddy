@@ -41,7 +41,12 @@ describe("MetricsBundle.today", () => {
     // Monday holds personal 09:00–10:00 and work 09:30–10:30. Union = 1.5 h.
     // Summing the two rows would say 2.0 h, and nothing would report an error.
     const m = buildMetrics(db, WIRE, BASE, "UTC", t("2026-08-17T18:00:00Z"));
-    expect(m.today).toEqual({ date: "2026-08-17", hours: 1.5, prevHours: 0 });
+    expect(m.today).toEqual({
+      date: "2026-08-17",
+      hours: 1.5,
+      prevDate: "2026-08-16",
+      prevHours: 0,
+    });
   });
 
   it("excludes jiggler time and sub-floor bumps exactly as the week does", () => {
@@ -79,20 +84,35 @@ describe("MetricsBundle.today", () => {
 
     // 23:55 on the 18th: those 3.5 hours are TODAY'S.
     const beforeMidnight = buildMetrics(db, WIRE, BASE, "UTC", t("2026-08-18T23:55:00Z"));
-    expect(beforeMidnight.today).toEqual({ date: "2026-08-18", hours: 3.5, prevHours: 0 });
+    expect(beforeMidnight.today).toEqual({
+      date: "2026-08-18",
+      hours: 3.5,
+      prevDate: "2026-08-17",
+      prevHours: 0,
+    });
 
     // 00:05 on the 19th — ten minutes later, and the same row. Today is 0 and
     // the 3.5 hours have become yesterday's, with no write and no push in
     // between: the rollover is a property of the QUERY, not of an event.
     const afterMidnight = buildMetrics(db, WIRE, BASE, "UTC", t("2026-08-19T00:05:00Z"));
-    expect(afterMidnight.today).toEqual({ date: "2026-08-19", hours: 0, prevHours: 3.5 });
+    expect(afterMidnight.today).toEqual({
+      date: "2026-08-19",
+      hours: 0,
+      prevDate: "2026-08-18",
+      prevHours: 3.5,
+    });
 
     // And the new day accumulates on its own.
     seed(db, [
       { id: "t", machineId: "work", start: "2026-08-19T09:00:00Z", end: "2026-08-19T10:00:00Z" },
     ]);
     const midday = buildMetrics(db, WIRE, BASE, "UTC", t("2026-08-19T12:00:00Z"));
-    expect(midday.today).toEqual({ date: "2026-08-19", hours: 1, prevHours: 3.5 });
+    expect(midday.today).toEqual({
+      date: "2026-08-19",
+      hours: 1,
+      prevDate: "2026-08-18",
+      prevHours: 3.5,
+    });
   });
 
   it("means the OWNER'S local day, not a UTC one", () => {
@@ -124,7 +144,12 @@ describe("MetricsBundle.today", () => {
   it("is null, not 0, before any row exists — '—' and '0' are different pixels", () => {
     const db = openTestDb();
     const m = buildMetrics(db, WIRE, BASE, "UTC", NOW_IN_WEEK);
-    expect(m.today).toEqual({ date: "2026-08-19", hours: null, prevHours: null });
+    expect(m.today).toEqual({
+      date: "2026-08-19",
+      hours: null,
+      prevDate: "2026-08-18",
+      prevHours: null,
+    });
     // Same rule `week` follows, one line above it in the bundle.
     expect(m.week.hours).toBeNull();
   });

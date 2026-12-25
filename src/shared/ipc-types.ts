@@ -101,6 +101,19 @@ export interface LiveStatus {
   /** closed, countable hours this local week. EXCLUDES the open interval. */
   closedHoursThisWeek: number | null;
   closedHoursToday: number | null;
+  /** the local day `closedHoursToday` is for */
+  today: LocalDate;
+  /** the first day of the week `closedHoursThisWeek` is for */
+  weekStart: LocalDate;
+  /**
+   * The day the open interval will be stored under: the day it STARTED, however
+   * far past midnight it runs (`docs/DATA_MODEL.md`). Null when nothing is open.
+   *
+   * Sent by main rather than worked out from `openedAtMs` by each reader: the
+   * row is stamped in the zone main read at boot, which stops being the
+   * window's own zone when the Mac travels.
+   */
+  openedOn: LocalDate | null;
   jigglerOnForOpenInterval: boolean;
   degraded: DegradedReason[];
 }
@@ -291,10 +304,16 @@ export interface MetricsBundle extends WeekView {
    *
    * `date` is the local day `hours` is for, in the display timezone, and it is
    * what makes the midnight rollover visible on the wire rather than implied.
-   * `prevHours` is the day before it: the Today card's delta baseline, and
-   * necessarily a closed figure because yesterday has no open interval.
+   * `prevDate` and `prevHours` are the day before it: the Today card's delta
+   * baseline. Closed-only too, and a session still running from before midnight
+   * belongs to that day, so `hoursYesterday()` adds it on the way to the screen.
    */
-  today: { date: LocalDate; hours: number | null; prevHours: number | null };
+  today: {
+    date: LocalDate;
+    hours: number | null;
+    prevDate: LocalDate;
+    prevHours: number | null;
+  };
   /** query 2, with the all-time totals beside it */
   allTime: {
     avgMin: number | null;

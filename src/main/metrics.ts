@@ -364,7 +364,7 @@ export function buildMetrics(
     // and the This week card beside it must not be able to disagree about which
     // intervals count or about how two overlapping Macs are merged.
     // `hoursOnDate()` is `hoursInWeek()` with a day's bounds.
-    today: { date: todayDate, hours: todayH, prevHours: prevDayH },
+    today: { date: todayDate, hours: todayH, prevDate: yesterdayDate, prevHours: prevDayH },
     allTime: {
       avgMin: allAvg.n === 0 ? null : allAvg.minutes,
       nIntervals: allAvg.n,

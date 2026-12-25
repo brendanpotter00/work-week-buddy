@@ -898,6 +898,12 @@ export interface LiveStatus {
   /** closed, countable hours this local week. Excludes the open interval. */
   closedHoursThisWeek: number | null
   closedHoursToday: number | null
+  /** the local day `closedHoursToday` is for */
+  today: LocalDate
+  /** the first day of the week `closedHoursThisWeek` is for */
+  weekStart: LocalDate
+  /** the day the open interval will be stored under: the day it started; null when idle */
+  openedOn: LocalDate | null
   jigglerOnForOpenInterval: boolean
   degraded: DegradedReason[]
 }
@@ -1467,7 +1473,7 @@ Three sub-rules, each of which is a bug if you get it wrong:
    The DB holds only closed intervals, so the tray would lag by hours without this. But crediting to `now` makes the number **shrink** by up to 15 minutes when the interval closes — a number that goes down is a support ticket. Crediting to `lastSignalMs` makes the tray show *exactly what the close rule will write*.
    The one exception: while `heldOpenBy` is non-null (camera/mic level), credit to `min(now, heldUntilMs)`, because camera-off will stamp that instant as the last signal.
 
-2. **The open interval contributes nothing when it will not be countable.** If `jigglerOnForOpenInterval` and `countJigglerTime === 0`, add zero. Same filter as `v_countable`, applied to the row that does not exist yet.
+2. **The open interval contributes nothing when it will not be countable.** If `jigglerOnForOpenInterval` and `countJigglerTime === 0`, add zero. Same filter as `v_countable`, applied to the row that does not exist yet. Likewise if it started on an earlier day: its row is stored under that day (`docs/DATA_MODEL.md`), so past midnight it adds nothing to "Today", and nothing to "This week" once the week has turned.
 
 3. **"Frozen" means the minute timer does not exist**, not that it ticks and no-ops. `setInterval` is created on interval-open and cleared on interval-close. While frozen, a **one-shot day-rollover timer** is armed instead — otherwise an idle midnight leaves yesterday's total on the menu bar until the next keystroke. Every midnight, not only Monday's: a today figure goes stale seven nights a week. It still covers the week, because Monday 00:00 is one of the midnights it stops at.
 
