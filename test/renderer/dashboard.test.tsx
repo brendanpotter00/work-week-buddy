@@ -13,7 +13,7 @@ import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { App } from "@/renderer/App";
 import { ThemeProvider } from "@/renderer/lib/theme-provider";
 import { WINDOW_SIZE } from "@/shared/constants";
-import { DEFAULT_METRICS_POLICY, type MetricsBundle } from "@/shared/ipc-types";
+import { DEFAULT_METRICS_POLICY, type LiveStatus, type MetricsBundle } from "@/shared/ipc-types";
 import {
   cardByLabel,
   cardSub,
@@ -130,7 +130,9 @@ describe("Today — the card, and the number the menu bar is showing", () => {
     // snapshot — this asserts they stay that way.
     const bridge = makeBridge(
       defaultHandlers(
-        metricsBundle({ today: { date: "2026-08-19", hours: 1.25, prevHours: 4.3 } }),
+        metricsBundle({
+          today: { date: "2026-08-19", hours: 1.25, prevDate: "2026-08-18", prevHours: 4.3 },
+        }),
         liveStatus({ closedHoursToday: 1.25 }),
       ),
     );
@@ -160,7 +162,11 @@ describe("Today — the card, and the number the menu bar is showing", () => {
 
   it("has no yesterday to compare against on the first day, and says nothing", async () => {
     const bridge = makeBridge(
-      defaultHandlers(metricsBundle({ today: { date: "2026-08-19", hours: 5.1, prevHours: null } })),
+      defaultHandlers(
+        metricsBundle({
+          today: { date: "2026-08-19", hours: 5.1, prevDate: "2026-08-18", prevHours: null },
+        }),
+      ),
     );
     installBridge(bridge);
 
@@ -168,6 +174,83 @@ describe("Today — the card, and the number the menu bar is showing", () => {
     await waitFor(() => expect(cardValue(cardByLabel(container, "Today"))).toBe("7.8"));
     // A non-breaking space, not a "+7.8h vs yesterday" invented out of a null.
     expect(cardSub(cardByLabel(container, "Today")).trim()).toBe("");
+  });
+
+  /** 11:26 PM on the 18th to 12:58 AM on the 19th, and still open. */
+  const pastMidnight = (): LiveStatus =>
+    liveStatus({
+      asOfMs: Date.parse("2026-08-19T00:58:00-05:00"),
+      openedAtMs: Date.parse("2026-08-18T23:26:00-05:00"),
+      lastSignalMs: Date.parse("2026-08-19T00:58:00-05:00"),
+      closedHoursToday: 0,
+      openedOn: "2026-08-18",
+    });
+
+  it("puts a session from before midnight in yesterday, and says so", async () => {
+    // docs/DATA_MODEL.md: a session is stored whole under the day it started,
+    // so that is where it has to show while it is still running.
+    const bridge = makeBridge(
+      defaultHandlers(
+        metricsBundle({
+          today: { date: "2026-08-19", hours: 0, prevDate: "2026-08-18", prevHours: 3 },
+        }),
+        pastMidnight(),
+      ),
+    );
+    installBridge(bridge);
+
+    const { container } = renderApp(<App />);
+    await waitFor(() => expect(cardValue(cardByLabel(container, "Today"))).toBe("0.0"));
+
+    // Yesterday is 3 h closed plus the 1 h 32 min still running: 4.53.
+    expect(cardSub(cardByLabel(container, "Today"))).toBe("−4.5h vs yesterday");
+    // The clock beside this Today is running, so 0.0 needs its reason.
+    expect(container.querySelector('[data-slot="stopwatch-today-note"]')?.textContent).toBe(
+      "this session counts on the day it started",
+    );
+  });
+
+  it("changes which day is yesterday when the window is left open past midnight", async () => {
+    // The same rule, for a window that was already open at 11:50 PM. No row
+    // lands at midnight, so main sends no `metrics-stale` to prompt this.
+    let answer: (b: MetricsBundle) => void = () => undefined;
+    const evening = metricsBundle({
+      today: { date: "2026-08-18", hours: 3, prevDate: "2026-08-17", prevHours: 7 },
+    });
+    const handlers = defaultHandlers(
+      evening,
+      liveStatus({
+        openedAtMs: Date.parse("2026-08-18T23:26:00-05:00"),
+        lastSignalMs: Date.parse("2026-08-18T23:50:00-05:00"),
+        closedHoursToday: 3,
+        today: "2026-08-18",
+        openedOn: "2026-08-18",
+      }),
+    );
+    const bridge = makeBridge(handlers);
+    installBridge(bridge);
+
+    const { container } = renderApp(<App />);
+    await waitFor(() =>
+      expect(cardSub(cardByLabel(container, "Today"))).toBe("−3.6h vs yesterday"),
+    );
+
+    handlers["wwb:metrics:get"] = () => new Promise<MetricsBundle>((r) => (answer = r));
+    act(() => bridge.emit("wwb:push:status", pastMidnight()));
+
+    // Until the new answer lands the only baseline here is the 17th's, and no
+    // comparison is better than one against the wrong day.
+    expect(cardValue(cardByLabel(container, "Today"))).toBe("0.0");
+    expect(cardSub(cardByLabel(container, "Today")).trim()).toBe("");
+
+    await act(async () =>
+      answer(
+        metricsBundle({
+          today: { date: "2026-08-19", hours: 0, prevDate: "2026-08-18", prevHours: 3 },
+        }),
+      ),
+    );
+    expect(cardSub(cardByLabel(container, "Today"))).toBe("−4.5h vs yesterday");
   });
 
   it("wears the same ⚠︎ as This week when the keyboard bits are missing", async () => {

@@ -88,6 +88,7 @@ import {
   formatPastWeekDelta,
   formatWeekDelta,
   hoursToday,
+  hoursYesterday,
 } from "@/shared/format";
 
 /**
@@ -414,6 +415,10 @@ export function App(): React.ReactElement {
   const todayHours = status
     ? hoursToday(status, metricsPolicy, nowMs)
     : (metrics?.today.hours ?? null);
+  const yesterdayHours =
+    status && metrics
+      ? hoursYesterday(metrics.today, status, metricsPolicy, nowMs)
+      : (metrics?.today.prevHours ?? null);
 
   const errors = [
     statusQ.error,
@@ -427,6 +432,15 @@ export function App(): React.ReactElement {
   const { reload: reloadWeek } = weekQ;
   const { reload: reloadAppInfo } = appInfoQ;
   const { reload: reloadToggles } = togglesQ;
+
+  // Main says the bundle is stale when a row lands, and none lands at midnight:
+  // a window left open overnight would go on calling the day before "today".
+  const statusDay = status?.today ?? null;
+  const metricsDay = metrics?.today.date ?? null;
+  React.useEffect(() => {
+    if (statusDay !== null && metricsDay !== null && metricsDay < statusDay) reloadMetrics();
+  }, [statusDay, metricsDay, reloadMetrics]);
+
   const retry = React.useCallback(() => {
     reloadStatus();
     reloadMetrics();
@@ -599,6 +613,8 @@ export function App(): React.ReactElement {
               That means the card counts the interval that is OPEN right now,
               credited to its last real signal (AGENTS.md's rule that outranks
               everything), on top of the closed union total for the local day.
+              One that began before midnight counts in the "vs yesterday" half
+              instead, because yesterday is where its row will be stored.
               `metrics.today.hours` is the same closed total straight from the
               database — it is what this shows if the live snapshot has not
               arrived, and being closed-only it can only ever be behind, never
@@ -607,7 +623,7 @@ export function App(): React.ReactElement {
             label="Today"
             value={formatHours(todayHours)}
             unit="h"
-            sub={metrics ? formatDayDelta(todayHours, metrics.today.prevHours) : null}
+            sub={metrics ? formatDayDelta(todayHours, yesterdayHours) : null}
             warn={keyboardBroken}
           />
           <StatCard

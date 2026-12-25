@@ -230,6 +230,9 @@ export function liveStatus(over: Partial<LiveStatus> = {}): LiveStatus {
     machineLabel: "Work laptop",
     closedHoursThisWeek: 33.8,
     closedHoursToday: 5.1,
+    today: "2026-08-19",
+    weekStart: "2026-08-17",
+    openedOn: "2026-08-19",
     jigglerOnForOpenInterval: false,
     degraded: [],
     ...over,
@@ -357,7 +360,7 @@ export function metricsBundle(over: Partial<MetricsBundle> = {}): MetricsBundle 
     week: { hours: 36.5, prevHours: 32.3 },
     // 5.1 closed today — the same number `liveStatus()` carries as
     // `closedHoursToday`, because main computes both with `hoursOnDate()`.
-    today: { date: "2026-08-19", hours: 5.1, prevHours: 4.3 },
+    today: { date: "2026-08-19", hours: 5.1, prevDate: "2026-08-18", prevHours: 4.3 },
     allTime: {
       avgMin: 98,
       nIntervals: 1284,
@@ -409,7 +412,7 @@ export function emptyMetricsBundle(): MetricsBundle {
   return metricsBundle({
     prevWeekStart: null,
     week: { hours: null, prevHours: null },
-    today: { date: "2026-08-19", hours: null, prevHours: null },
+    today: { date: "2026-08-19", hours: null, prevDate: "2026-08-18", prevHours: null },
     allTime: { avgMin: null, nIntervals: 0, hoursTracked: null, sinceDate: null },
     heatmap: [],
     weekBars: weekBars("2026-08-17", [0, 0, 0, 0, 0, 0, 0]),

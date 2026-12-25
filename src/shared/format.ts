@@ -6,7 +6,7 @@
  * current interval. No imports beyond types; no clock read that is not passed
  * in as a parameter.
  */
-import type { LiveStatus, MetricsPolicy } from "./ipc-types";
+import type { LiveStatus, MetricsBundle, MetricsPolicy } from "./ipc-types";
 
 // ── calendar arithmetic (local, never UTC) ──────────────────────────────────
 
@@ -148,14 +148,17 @@ const round1 = (n: number): number => Math.round(n * 10) / 10;
  * the interval closes, and a number that goes down is a support ticket.
  *
  * The same `v_countable` filters are applied to the row that does not exist
- * yet, so the tray shows exactly what the close rule will write.
+ * yet, so the tray shows exactly what the close rule will write. That includes
+ * the week it lands in: a session opened before the week turned over is last
+ * week's, open or closed.
  */
 export function hoursThisWeek(
   status: LiveStatus,
   policy: Pick<MetricsPolicy, "countJigglerTime" | "minIntervalS">,
   nowMs: number,
 ): number | null {
-  return closedPlusOpen(status.closedHoursThisWeek, status, policy, nowMs);
+  const inThisWeek = status.openedOn !== null && status.openedOn >= status.weekStart;
+  return closedPlusOpen(status.closedHoursThisWeek, inThisWeek, status, policy, nowMs);
 }
 
 /**
@@ -172,8 +175,13 @@ export function hoursThisWeek(
  *  - every CLOSED countable interval whose `local_date` is the owner's local
  *    day, merged across machines so two Macs awake at once are one hour and
  *    not two (`closedHoursToday`, filled by `hoursOnDate()`);
- *  - plus the interval that is OPEN right now, if it will survive
- *    `v_countable` — credited up to its LAST REAL SIGNAL, never up to `now()`.
+ *  - plus the interval that is OPEN right now, if it STARTED today and will
+ *    survive `v_countable` — credited up to its LAST REAL SIGNAL, never up to
+ *    `now()`.
+ *
+ * STARTED TODAY, because the close rule files an interval whole under the day it
+ * started. One still running from before midnight is yesterday's, and counting
+ * it here would show hours that vanish the moment the session closes.
  *
  * `closedHoursToday` alone would disagree with the tray's "This week" — that
  * one already includes the open interval — and two totals in one menu that
@@ -184,7 +192,37 @@ export function hoursToday(
   policy: Pick<MetricsPolicy, "countJigglerTime" | "minIntervalS">,
   nowMs: number,
 ): number | null {
-  return closedPlusOpen(status.closedHoursToday, status, policy, nowMs);
+  return closedPlusOpen(
+    status.closedHoursToday,
+    status.openedOn === status.today,
+    status,
+    policy,
+    nowMs,
+  );
+}
+
+/**
+ * The Today card's "vs yesterday" baseline: yesterday's closed total, plus the
+ * open interval when it began yesterday and is still running.
+ *
+ * `null`, so no comparison is drawn, while the bundle is for another day than
+ * the status. The two arrive separately, and just after midnight a bundle read
+ * the evening before still calls the day before THAT "yesterday".
+ *
+ * Unrounded, unlike `hoursToday()`: only the difference is ever printed.
+ */
+export function hoursYesterday(
+  day: MetricsBundle["today"],
+  status: LiveStatus,
+  policy: Pick<MetricsPolicy, "countJigglerTime" | "minIntervalS">,
+  nowMs: number,
+): number | null {
+  if (day.date !== status.today) return null;
+  if (day.prevHours === null) return null;
+  if (status.openedOn !== day.prevDate || !openIntervalCounts(status, policy, nowMs)) {
+    return day.prevHours;
+  }
+  return day.prevHours + creditedOpenMs(status, nowMs) / 3_600_000;
 }
 
 /**
@@ -215,11 +253,13 @@ export function openIntervalCounts(
 
 function closedPlusOpen(
   closed: number | null,
+  /** Will the open interval's row land in the period `closed` is the total of? */
+  openIsInPeriod: boolean,
   status: LiveStatus,
   policy: Pick<MetricsPolicy, "countJigglerTime" | "minIntervalS">,
   nowMs: number,
 ): number | null {
-  const openCounts = openIntervalCounts(status, policy, nowMs);
+  const openCounts = openIsInPeriod && openIntervalCounts(status, policy, nowMs);
   const openH = openCounts ? creditedOpenMs(status, nowMs) / 3_600_000 : 0;
   if (closed === null) return openCounts ? round1(openH) : null;
   return round1(closed + openH);

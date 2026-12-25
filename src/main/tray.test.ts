@@ -300,6 +300,46 @@ describe("the title", () => {
   });
 });
 
+describe("a session that runs past midnight", () => {
+  // docs/DATA_MODEL.md: a session is stored whole under the day it started. Told
+  // any other day while it runs, the menu bar loses those hours when it closes.
+  it.each([
+    ["on a weeknight", "2023-11-14", { title: "0.0h", today: "0.0h", week: "4.5h" }],
+    ["on a Sunday, when the week turns too", "2023-11-19", { title: "0.0h", today: "0.0h", week: "0.0h" }],
+  ])("reads the same open as it does closed, %s", async (_name, day, expected) => {
+    vi.setSystemTime(Date.parse(`${day}T23:26:00Z`));
+    h = await makeHarness();
+    seed(h.db, [
+      { id: "earlier", machineId: "machine-a", start: `${day}T09:00:00Z`, end: `${day}T12:00:00Z` },
+    ]);
+    tray = makeTray();
+    const read = (): { title: string; today: string; week: string } => {
+      const hoursOf = (name: string): string =>
+        labels(tray).find((x) => x.startsWith(name))!.slice(name.length).trim();
+      return { title: instance().title, today: hoursOf("Today"), week: hoursOf("This week") };
+    };
+    const typeFor = (minutes: number): void => {
+      for (let i = 0; i < minutes; i++) {
+        h.source.key(Date.now());
+        vi.advanceTimersByTime(MIN);
+      }
+    };
+
+    // Before midnight it is today's: 3 h closed and half an hour running.
+    typeFor(33);
+    expect(read()).toMatchObject({ title: "3.5h", today: "3.5h" });
+
+    // 12:58 AM, still the same session.
+    typeFor(59);
+    expect(h.runtime.liveStatus().openedAtMs).toBe(Date.parse(`${day}T23:26:00Z`));
+    expect(read()).toEqual(expected);
+
+    vi.advanceTimersByTime(16 * MIN);
+    expect(h.runtime.liveStatus().state).toBe("idle");
+    expect(read()).toEqual(expected);
+  });
+});
+
 describe("a closed window is not a stopped app", () => {
   it("closing the dashboard neither stops tracking nor freezes the title", async () => {
     h = await makeHarness();
