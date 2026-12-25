@@ -36,6 +36,7 @@ import type {
   AccessState,
   Permissions,
   RawSignal,
+  RequiredPermission,
   SelfTestCheck,
   SelfTestReport,
   SignalSink,
@@ -1517,8 +1518,9 @@ export function grantedMask(): bigint | null {
  * granted & KEYBOARD_BITS === KEYBOARD_BITS → all three keyboard bits survived
  * granted & KEYBOARD_BITS === 0n            → Input Monitoring denied → red
  *                                             banner, tracking continues
- * Partial survival has never been observed; anything other than full survival is
- * treated as denied.
+ * Partial survival is what a denial looks like: measured on macOS 26.5.1, keyDown
+ * and keyUp are stripped, flagsChanged stays, and the tap is not enabled.
+ * Anything other than full survival is treated as denied.
  */
 export function keyboardBitsGranted(): boolean {
   const granted = grantedMask();
@@ -1630,7 +1632,14 @@ function timed<T>(fn: () => T): { value: T; ms: number } {
 async function tapRecoveryChecks(): Promise<SelfTestCheck[]> {
   const out: SelfTestCheck[] = [];
   if (!isTapEnabled()) {
-    return [{ name: "tap recovery (M1 gate d)", ok: false, detail: "no live tap to test" }];
+    return [
+      {
+        name: "tap recovery (M1 gate d)",
+        ok: false,
+        detail: "no live tap to test",
+        unmeasuredWithout: ["Input Monitoring"],
+      },
+    ];
   }
   if (!AXIsProcessTrusted() && !CGPreflightPostEventAccess()) {
     return [
@@ -1708,8 +1717,18 @@ async function tapRecoveryChecks(): Promise<SelfTestCheck[]> {
 
 export async function selfTest(): Promise<SelfTestReport> {
   const checks: SelfTestCheck[] = [];
-  const add = (name: string, ok: boolean, detail = ""): void => {
-    checks.push({ name, ok, detail });
+  const add = (
+    name: string,
+    ok: boolean,
+    detail = "",
+    unmeasuredWithout: readonly RequiredPermission[] = [],
+  ): void => {
+    checks.push({
+      name,
+      ok,
+      detail,
+      ...(ok || unmeasuredWithout.length === 0 ? {} : { unmeasuredWithout }),
+    });
   };
 
   // 1 ─ ABI sanity. Catches a reordered or mistyped struct before it reads garbage.
@@ -1730,6 +1749,7 @@ export async function selfTest(): Promise<SelfTestReport> {
     "tap present in CGGetEventTapList",
     granted !== null,
     granted === null ? "no tap owned by this pid" : `0x${granted.toString(16)}`,
+    ["Input Monitoring"],
   );
   add(
     "keyboard bits survived",
@@ -1737,6 +1757,7 @@ export async function selfTest(): Promise<SelfTestReport> {
     granted === null
       ? "-"
       : `0x${(granted & KEYBOARD_BITS).toString(16)} of 0x${KEYBOARD_BITS.toString(16)}`,
+    ["Input Monitoring"],
   );
 
   // 4 ─ The round trip: a tagged jiggle must come back identified as ours.
@@ -1761,7 +1782,12 @@ export async function selfTest(): Promise<SelfTestReport> {
     };
   });
   const posted = postJiggle();
-  add("CGEventPost accepted", posted, posted ? "" : "Accessibility not granted — jiggler disabled");
+  add(
+    "CGEventPost accepted",
+    posted,
+    posted ? "" : "Accessibility not granted — jiggler disabled",
+    ["Accessibility"],
+  );
   const seen = posted
     ? await Promise.race([
         arrived,
@@ -1769,22 +1795,36 @@ export async function selfTest(): Promise<SelfTestReport> {
       ])
     : null;
   selfTestSaw = null;
+  const nothingBack: readonly RequiredPermission[] =
+    seen === null ? ["Accessibility", "Input Monitoring"] : [];
 
   add(
     "tagged jiggle round-tripped as ours",
     seen !== null,
     seen === null ? "not seen within 2000 ms" : "seen",
+    nothingBack,
   );
   // M1 gate (c): the typeof assertion, strict, where throwing is safe.
   // AGENTS.md trap #4 — a BigInt here means the ours-vs-theirs comparison is
   // silently false and our own jiggle counts as human input.
-  add("userData read as a number", seen?.userDataType === "number", seen?.userDataType ?? "-");
-  add("srcPid read as a number", seen?.pidType === "number", seen?.pidType ?? "-");
-  add("posted event was kCGEventNull", seen?.type === EventType.Null, String(seen?.type ?? "-"));
+  add(
+    "userData read as a number",
+    seen?.userDataType === "number",
+    seen?.userDataType ?? "-",
+    nothingBack,
+  );
+  add("srcPid read as a number", seen?.pidType === "number", seen?.pidType ?? "-", nothingBack);
+  add(
+    "posted event was kCGEventNull",
+    seen?.type === EventType.Null,
+    String(seen?.type ?? "-"),
+    nothingBack,
+  );
   add(
     "CGEventGetType agrees with the callback's type argument",
     seen !== null && seen.typeFromEvent === seen.type,
     seen === null ? "-" : `${seen.typeFromEvent} vs ${seen.type}`,
+    nothingBack,
   );
   // Proves CGEventGetTimestamp really is nanoseconds and the anchor is sane.
   // If it were mach ticks, every interval would be off by 41.67x.
@@ -1792,6 +1832,7 @@ export async function selfTest(): Promise<SelfTestReport> {
     "timestamp converts to within 2 s of wall clock",
     seen !== null && Math.abs(seen.epochMs - Date.now()) < 2000,
     seen === null ? "-" : `${seen.epochMs - Date.now()} ms`,
+    nothingBack,
   );
 
   // 5 ─ M5 gate (a): the cursor did not move one pixel.
@@ -1819,7 +1860,7 @@ export async function selfTest(): Promise<SelfTestReport> {
   for (const check of await tapRecoveryChecks()) checks.push(check);
 
   // 6 ─ Every remaining declaration, called once, harmlessly.
-  add("CGEventTapIsEnabled", isTapEnabled(), "");
+  add("CGEventTapIsEnabled", isTapEnabled(), "", ["Input Monitoring"]);
   // TIMED, not just called. These two walk the CoreMediaIO and CoreAudio device
   // lists, which are synchronous round trips to `coreaudiod` and the camera
   // daemon — the most plausible remaining source of a multi-second main-thread

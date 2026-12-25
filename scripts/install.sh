@@ -19,6 +19,8 @@
 #     SOMEBODY IS USING THE MAC. A check that cannot get a verdict under those
 #     conditions reports COULD NOT BE MEASURED and does not stop the install: a
 #     gate that fails during normal use is a gate its owner learns to bypass.
+#   * macOS launches the app for that test, not this shell, so the answer is about
+#     the app's own permissions. A shell's child is judged by the terminal's.
 #   * The LaunchAgent goes last, so a failed install never leaves a broken app
 #     wired to launch at every login.
 #
@@ -50,6 +52,9 @@ APP_SRC_OVERRIDE=""
 PLIST_DIR=""
 LOG_DIR=""
 
+# The run itself takes 6–8 seconds; the rest is a cold first launch.
+SELFTEST_TIMEOUT_S=60
+
 DRY_RUN=0
 SKIP_LAUNCH_AGENT=0
 SKIP_DOCTOR=0
@@ -75,6 +80,7 @@ real install needs none of them and should be given none of them.
   --no-launchctl        write the plist but never call launchctl
   --plist-dir DIR       LaunchAgents directory
   --log-dir DIR         where the agent's stdout/stderr go
+  --selftest-timeout N  seconds to wait for the self-test's report (default $SELFTEST_TIMEOUT_S)
 USAGE
 }
 
@@ -91,6 +97,7 @@ while [ $# -gt 0 ]; do
     --no-launchctl) DO_LAUNCHCTL=0; shift ;;
     --plist-dir) PLIST_DIR="${2:?--plist-dir needs a path}"; shift 2 ;;
     --log-dir) LOG_DIR="${2:?--log-dir needs a path}"; shift 2 ;;
+    --selftest-timeout) SELFTEST_TIMEOUT_S="${2:?--selftest-timeout needs seconds}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) printf 'unknown argument: %s\n\n' "$1" >&2; usage >&2; exit 2 ;;
   esac
@@ -425,21 +432,56 @@ hdr "5. Self-test (hard gate)"
 # below asks the owner to keep his hands off the mouse: an instruction he has to
 # obey is a gate that fails when he forgets.
 #
-# The transcript is captured as well as shown, so the pass path can tell a clean
-# green run from one that could not measure something.
+# LAUNCHED BY macOS, NOT BY THIS SHELL. macOS judges a process started here by
+# the permissions of the terminal above it, so running the binary directly tested
+# the terminal: a correctly granted app failed 10 checks from a shell with no
+# Input Monitoring or Accessibility. `open` gives it the identity it has at login.
+#
+# The price is that `open` hands back neither the app's exit status nor a handle
+# on it. So the verdict is read out of the report, and no report is a stop.
+SELFTEST_BY_HAND="open -n -W --stderr \"\$(tty)\" \"$APP_DEST\" --args --selftest"
+
+# Leaves the report in $SELFTEST_DIR/report.json and what the owner reads in
+# $SELFTEST_DIR/transcript. Whatever goes wrong here shows up as no report.
+run_selftest() {
+  open -n -g -W --stdout "$SELFTEST_DIR/report.json" --stderr "$SELFTEST_DIR/transcript" \
+    "$APP_DEST" --args --selftest &
+  opener=$!
+  waited=0
+  while kill -0 "$opener" 2>/dev/null; do
+    if [ "$waited" -ge "$SELFTEST_TIMEOUT_S" ]; then
+      # -W means `open` outlives a frozen app, so the app is what has to go.
+      pkill -f "$APP_BIN --selftest" >/dev/null 2>&1 || true
+      kill "$opener" 2>/dev/null || true
+      break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+  done
+  wait "$opener" 2>/dev/null || true
+}
+
 if [ "$DRY_RUN" = "1" ]; then
-  printf "  + \"%s\" --selftest\n" "$APP_BIN"
-  info "a non-zero exit here aborts the install"
+  printf "  + open -n -g -W \"%s\" --args --selftest\n" "$APP_DEST"
+  info "a failed check, or no report at all, aborts the install"
 else
-  SELFTEST_LOG="$(mktemp -t wwb-selftest)"
-  # shellcheck disable=SC2064 -- expand SELFTEST_LOG now, not at trap time.
-  trap "rm -f '$SELFTEST_LOG'" EXIT
-  # `2>&1 |` and not a redirect to the file alone: the owner watches this step,
-  # and a gate that prints nothing for eight seconds and then aborts is a gate
-  # nobody trusts. pipefail (set at the top) is what keeps the app's exit status
-  # rather than tee's.
-  if "$APP_BIN" --selftest 2>&1 | tee "$SELFTEST_LOG"; then
-    if grep -q "COULD NOT BE MEASURED" "$SELFTEST_LOG"; then
+  SELFTEST_DIR="$(mktemp -d -t wwb-selftest)"
+  # shellcheck disable=SC2064 -- expand SELFTEST_DIR now, not at trap time.
+  trap "rm -rf '$SELFTEST_DIR'" EXIT
+  info "macOS is launching the app to test itself. This takes about ten seconds."
+  run_selftest
+  [ -f "$SELFTEST_DIR/transcript" ] && cat "$SELFTEST_DIR/transcript"
+  VERDICT="$(plutil -extract ok raw -o - "$SELFTEST_DIR/report.json" 2>/dev/null || true)"
+
+  if [ "$VERDICT" = "true" ]; then
+    if grep -q "this run was not granted" "$SELFTEST_DIR/transcript"; then
+      warn "no check failed, but some COULD NOT BE MEASURED (marked ? above):"
+      info "macOS has not granted this app Input Monitoring, Accessibility or both."
+      info "That is normal on a first install. This is the app's own answer; what"
+      info "your terminal is allowed to do plays no part in it."
+      info "The install continues. Open the app, grant both, then get the verdict:"
+      info "  $SELFTEST_BY_HAND"
+    elif grep -q "COULD NOT BE MEASURED" "$SELFTEST_DIR/transcript"; then
       # Deliberately not the words "self-test passed": nothing failed, but
       # something was not proven, and those are different facts.
       warn "no check failed, but one COULD NOT BE MEASURED (marked ? above)."
@@ -447,11 +489,11 @@ else
       info "use while the check ran — most likely you were moving the mouse."
       info "The install continues. For a verdict, re-run the self-test with your"
       info "hands off the trackpad:"
-      info "  \"$APP_BIN\" --selftest"
+      info "  $SELFTEST_BY_HAND"
     else
       ok "self-test passed"
     fi
-  else
+  elif [ "$VERDICT" = "false" ]; then
     # NOT "the app could not tell its own jiggle from human input" — that names
     # one of the two promises this gate covers, and it is the wrong one about
     # half the time. Say which check failed instead of guessing why.
@@ -462,6 +504,17 @@ else
     info "    inflate with fake time, silently."
     info "  · UNOBTRUSIVENESS ('cursor did not move') — the jiggler is dragging"
     info "    your pointer."
+    info "macOS launched the app itself, so your terminal's permissions are not"
+    info "the cause. Run it again with:"
+    info "  $SELFTEST_BY_HAND"
+    exit 1
+  else
+    bad "NO SELF-TEST REPORT — stopping before launch-at-login is installed."
+    info "No check failed; the app never answered. macOS could not launch it, or"
+    info "it stopped or froze before the end (the limit is ${SELFTEST_TIMEOUT_S} seconds)."
+    info "It needs a logged-in desktop session, so an install over ssh ends here."
+    info "Run it again with:"
+    info "  $SELFTEST_BY_HAND"
     exit 1
   fi
 fi

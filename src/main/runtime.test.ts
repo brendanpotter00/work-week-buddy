@@ -607,6 +607,17 @@ describe("degraded state — a missing permission is never a silent zero", () =>
     expect(h.runtime.liveStatus().degraded).toContain("tap_lost");
   });
 
+  // Bug: a missing tap has no mask, and that read as a mask without the keyboard
+  // bits, so the menu bar led with Input Monitoring while it was granted.
+  it("blames the tap, not a permission, when macOS lists no tap", async () => {
+    h = await makeHarness();
+    h.source.tapMissing = true;
+    h.runtime.onTapLost(Date.now());
+    h.runtime.onWatchdogTick(h.source.probe(), Date.now());
+    expect(h.runtime.permissions().inputMonitoring).toBe("granted");
+    expect(h.runtime.liveStatus().degraded).toEqual(["tap_lost"]);
+  });
+
   it("missing Accessibility disables the jiggler with a reason rather than lying about it", async () => {
     h = await makeHarness({ start: false });
     h.source.perms = {

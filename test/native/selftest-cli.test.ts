@@ -13,10 +13,12 @@
  */
 import { describe, it, expect } from "vitest";
 import {
+  excuseMissingPermissions,
   formatSelfTestReport,
   INCONCLUSIVE_MARKER,
 } from "../../src/native/selftest-cli";
 import type { SelfTestCheck, SelfTestReport } from "../../src/native/types";
+import { RUN_BY_THE_SHELL } from "../scripts/selftest-reports";
 
 const report = (checks: readonly SelfTestCheck[]): SelfTestReport => ({
   ok: checks.every((c) => c.ok),
@@ -80,6 +82,55 @@ describe("the rendered report", () => {
   it("omits the separator when a check has no detail", () => {
     const out = formatSelfTestReport(report([{ name: "CGEventTapIsEnabled", ok: true, detail: "" }]));
     expect(out).toContain("  ok   CGEventTapIsEnabled\n");
+  });
+});
+
+// Bug: every first install runs the gate before the app has been granted
+// anything, and ten checks with nothing to judge read as ten faults.
+describe("a run without its permissions", () => {
+  const NONE = { listenEvent: false, postEvent: false, axTrusted: false };
+  const BOTH = { listenEvent: true, postEvent: true, axTrusted: true };
+  const failures = (r: SelfTestReport): string[] =>
+    r.checks.filter((c) => !c.ok).map((c) => c.name);
+
+  it("has no verdict, rather than ten failures", () => {
+    const judged = excuseMissingPermissions(RUN_BY_THE_SHELL, NONE);
+    expect(judged.ok).toBe(true);
+    expect(formatSelfTestReport(judged)).toContain(
+      "self-test: 21 checks · 10 ok · 11 COULD NOT BE MEASURED",
+    );
+  });
+
+  it("keeps every failure once both permissions are held", () => {
+    const judged = excuseMissingPermissions(RUN_BY_THE_SHELL, BOTH);
+    expect(judged.ok).toBe(false);
+    expect(failures(judged)).toHaveLength(10);
+  });
+
+  it("excuses only what the missing permission explains", () => {
+    const judged = excuseMissingPermissions(RUN_BY_THE_SHELL, {
+      ...BOTH,
+      postEvent: false,
+      axTrusted: false,
+    });
+    expect(judged.ok).toBe(false);
+    expect(failures(judged)).toEqual([
+      "keyboard bits survived",
+      "tap recovery (M1 gate d)",
+      "CGEventTapIsEnabled",
+    ]);
+  });
+
+  it("never excuses a jiggle that came back and was misread", () => {
+    // AGENTS.md trap #4: the fault this gate exists for.
+    const misread: SelfTestCheck = {
+      name: "userData read as a number",
+      ok: false,
+      detail: "bigint",
+    };
+    const judged = excuseMissingPermissions(report([OK, misread]), NONE);
+    expect(judged.ok).toBe(false);
+    expect(failures(judged)).toEqual(["userData read as a number"]);
   });
 });
 

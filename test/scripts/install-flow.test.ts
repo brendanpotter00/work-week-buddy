@@ -21,12 +21,17 @@
  * The last assertion of the first test re-checks the first three afterwards,
  * and `--no-sign` / `--no-launchctl` are what keep the last two out of reach.
  *
+ * install.sh has macOS launch each stub, which registers it with LaunchServices.
+ * They carry a bundle id of their own, so nothing ever resolves to one instead
+ * of the real app, and `afterAll` unregisters them.
+ *
  * The two steps that genuinely cannot be exercised here, and are therefore
  * verified by hand and written up in docs/BRINGUP.md instead:
  *   * codesign with the real leaf — it needs a trusted certificate in a real
  *     keychain, and trust cannot be granted without a GUI password prompt.
  *   * `--selftest` on the real bundle — it needs Input Monitoring, which is
- *     the grant the whole exercise is about.
+ *     the grant the whole exercise is about. The stubs answer with reports the
+ *     real one gave (selftest-reports.ts).
  */
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
@@ -43,6 +48,9 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { excuseMissingPermissions, formatSelfTestReport } from "../../src/native/selftest-cli";
+import type { SelfTestReport } from "../../src/native/types";
+import { LAUNCHED_BY_MACOS, RUN_BY_THE_SHELL } from "./selftest-reports";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const INSTALL = join(REPO, "scripts", "install.sh");
@@ -53,46 +61,81 @@ const REAL_APP = "/Applications/Work Week Buddy.app";
 const REAL_PLIST = join(homedir(), "Library/LaunchAgents/com.bpotter.workweekbuddy.plist");
 const REAL_SUPPORT = join(homedir(), "Library/Application Support/Work Week Buddy");
 
+const LSREGISTER =
+  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
 let root = "";
+const launchable: string[] = [];
+
+/** What the app says about itself when macOS launches it. */
+type Answer = SelfTestReport | "dies" | "freezes";
+
+/** `LAUNCHED_BY_MACOS` with one check answering differently. */
+function withCheck(name: string, change: Partial<SelfTestReport["checks"][number]>): SelfTestReport {
+  const checks = LAUNCHED_BY_MACOS.checks.map((c) => (c.name === name ? { ...c, ...change } : c));
+  expect(checks, `no check called ${name}`).not.toEqual(LAUNCHED_BY_MACOS.checks);
+  return { ok: checks.every((c) => c.ok), checks };
+}
 
 /**
- * A .app whose executable answers `--selftest` with whatever we tell it to.
+ * A .app whose `--selftest` answers as the real one does: by who launched it.
  *
- * `WWB_STUB_SELFTEST_EXIT` is the verdict; `WWB_STUB_SELFTEST_OUT` is a line of
- * the report, on stderr, where the real `--selftest` writes its readable
- * rendering. The two are independent on purpose: a run that could not measure
- * something exits ZERO and still has to be noticed.
+ * Its parent is launchd (pid 1) when macOS launched it, and then it gives
+ * `answer`. Started by a shell it gives the report the real build gave as the
+ * child of a shell without the permissions, which is what a gate that asks the
+ * wrong process gets to see.
  */
-function stubBundle(at: string, marker: string): string {
+function stubBundle(at: string, marker: string, answer: Answer = LAUNCHED_BY_MACOS): string {
   const app = join(at, "Work Week Buddy.app");
+  const resources = join(app, "Contents", "Resources");
   mkdirSync(join(app, "Contents", "MacOS"), { recursive: true });
-  mkdirSync(join(app, "Contents", "Resources"), { recursive: true });
+  mkdirSync(resources, { recursive: true });
+  writeFileSync(
+    join(app, "Contents", "Info.plist"),
+    `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.bpotter.workweekbuddy.install-flow-test</string>
+  <key>CFBundleExecutable</key><string>Work Week Buddy</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>LSUIElement</key><true/>
+</dict></plist>
+`,
+  );
+
+  // The two streams and the exit code of `runSelfTestCli`.
+  const says = (who: string, report: SelfTestReport): string => {
+    writeFileSync(join(resources, `${who}.json`), `${JSON.stringify(report)}\n`);
+    writeFileSync(join(resources, `${who}.txt`), `${formatSelfTestReport(report)}\n`);
+    return `cat "$here/${who}.json"; cat "$here/${who}.txt" >&2; exit ${report.ok ? 0 : 1}`;
+  };
+  const fromMacOS =
+    answer === "dies"
+      ? "exit 1"
+      : answer === "freezes"
+        ? "while :; do sleep 1; done"
+        : says("launched-by-macos", answer);
   const bin = join(app, "Contents", "MacOS", "Work Week Buddy");
   writeFileSync(
     bin,
-    '#!/bin/sh\n' +
-      'if [ "${1:-}" = "--selftest" ]; then\n' +
-      '  [ -n "${WWB_STUB_SELFTEST_OUT:-}" ] && printf "%s\\n" "$WWB_STUB_SELFTEST_OUT" >&2\n' +
-      '  exit "${WWB_STUB_SELFTEST_EXIT:-0}"\n' +
-      "fi\n" +
-      "exit 0\n",
+    `#!/bin/sh
+here="$(dirname "$0")/../Resources"
+[ "\${1:-}" = "--selftest" ] || exit 0
+if [ "$PPID" = "1" ]; then ${fromMacOS}; fi
+${says("run-by-the-shell", RUN_BY_THE_SHELL)}
+`,
   );
   chmodSync(bin, 0o755);
-  writeFileSync(join(app, "Contents", "Resources", "marker.txt"), marker);
+  writeFileSync(join(resources, "marker.txt"), marker);
   return app;
 }
 
-function sh(
-  script: string,
-  args: readonly string[],
-  env: NodeJS.ProcessEnv = {},
-): { code: number; out: string } {
+function sh(script: string, args: readonly string[]): { code: number; out: string } {
   const r = spawnSync("bash", [script, ...args], {
     cwd: REPO,
     encoding: "utf8",
     env: {
       ...process.env,
-      ...env,
       // The scripts check `node -v` against .nvmrc; make sure the pinned Node
       // running this test is the one they find.
       PATH: `${dirname(process.execPath)}:${process.env["PATH"] ?? ""}`,
@@ -106,23 +149,19 @@ function install(
   dest: string,
   src: string,
   extra: readonly string[] = [],
-  env: NodeJS.ProcessEnv = {},
 ): { code: number; out: string } {
-  return sh(
-    INSTALL,
-    [
-      "--dest", dest,
-      "--app-src", src,
-      "--plist-dir", join(root, "LaunchAgents"),
-      "--log-dir", join(root, "Logs"),
-      // Nothing may reach the keychain, launchd, or /Applications.
-      "--no-sign",
-      "--no-launchctl",
-      "--skip-doctor",
-      ...extra,
-    ],
-    env,
-  );
+  launchable.push(dest);
+  return sh(INSTALL, [
+    "--dest", dest,
+    "--app-src", src,
+    "--plist-dir", join(root, "LaunchAgents"),
+    "--log-dir", join(root, "Logs"),
+    // Nothing may reach the keychain, launchd, or /Applications.
+    "--no-sign",
+    "--no-launchctl",
+    "--skip-doctor",
+    ...extra,
+  ]);
 }
 
 /** `plutil -extract KEY raw`, so the plist is parsed by the plist parser. */
@@ -139,11 +178,15 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  for (const app of launchable) spawnSync(LSREGISTER, ["-u", app]);
   if (root) rmSync(root, { recursive: true, force: true });
 });
 
 describe.runIf(isMac)("install.sh, executed end to end into a scratch tree", () => {
-  it("builds nothing it was given, installs it, and gates on the self-test", () => {
+  // AGENTS.md trap #4, the fault this gate exists for.
+  const MISREAD_JIGGLE = withCheck("userData read as a number", { ok: false, detail: "bigint" });
+
+  it("builds nothing it was given, installs it, and gates on the app's own self-test", () => {
     // Snapshot the untouchables. Their state is whatever this machine happens
     // to have; the assertion is that this test does not change it.
     const before = {
@@ -162,7 +205,11 @@ describe.runIf(isMac)("install.sh, executed end to end into a scratch tree", () 
     // rig turns into someone's broken machine.
     expect(r.out).toContain("NOT A REAL INSTALL");
     expect(r.out).toContain("2. Build and package (skipped");
+    // Bug: this shell stands in for one without the permissions. The app has
+    // them, and the gate used to report the shell's ten failures as the app's.
+    expect(r.out).toContain("self-test: 25 checks · 25 ok\n");
     expect(r.out).toContain("self-test passed");
+    expect(r.out).not.toContain("COULD NOT BE MEASURED");
     expect(existsSync(join(dest, "Contents/MacOS/Work Week Buddy"))).toBe(true);
     expect(readFileSync(join(dest, "Contents/Resources/marker.txt"), "utf8")).toBe("v1");
 
@@ -195,11 +242,11 @@ describe.runIf(isMac)("install.sh, executed end to end into a scratch tree", () 
     // The whole point of the gate. An app that cannot tell its own jiggle from
     // human input must never be left running at every login: it would count the
     // jiggler as work and inflate the week with fake time, silently.
-    const src = stubBundle(join(root, "src4"), "v1");
+    const src = stubBundle(join(root, "src4"), "v1", MISREAD_JIGGLE);
     const dest = join(root, "gated", "Work Week Buddy.app");
     rmSync(join(root, "LaunchAgents"), { recursive: true, force: true });
 
-    const r = install(dest, src, [], { WWB_STUB_SELFTEST_EXIT: "1" });
+    const r = install(dest, src);
 
     expect(r.code).toBe(1);
     expect(r.out).toContain("SELF-TEST FAILED");
@@ -215,16 +262,11 @@ describe.runIf(isMac)("install.sh, executed end to end into a scratch tree", () 
     // that could not measure something. Capturing it must not stop the owner
     // seeing it: a gate that prints nothing for eight seconds and then aborts
     // is one nobody trusts.
-    const src = stubBundle(join(root, "src-echo"), "v1");
-    const dest = join(root, "echo", "Work Week Buddy.app");
-
-    const r = install(dest, src, [], {
-      WWB_STUB_SELFTEST_OUT: "  FAIL posted event was kCGEventNull · 5",
-      WWB_STUB_SELFTEST_EXIT: "1",
-    });
+    const src = stubBundle(join(root, "src-echo"), "v1", MISREAD_JIGGLE);
+    const r = install(join(root, "echo", "Work Week Buddy.app"), src);
 
     expect(r.code).toBe(1);
-    expect(r.out).toContain("FAIL posted event was kCGEventNull");
+    expect(r.out).toContain("FAIL userData read as a number · bigint");
   });
 
   it("does not blame discrimination for a check that is about the cursor", () => {
@@ -233,10 +275,12 @@ describe.runIf(isMac)("install.sh, executed end to end into a scratch tree", () 
     // check that is simply untrue — discrimination passed in both of the
     // owner's failing runs — and a gate that misdescribes its own failure sends
     // whoever reads it after the wrong bug.
-    const src = stubBundle(join(root, "src-msg"), "v1");
-    const dest = join(root, "msg", "Work Week Buddy.app");
-
-    const r = install(dest, src, [], { WWB_STUB_SELFTEST_EXIT: "1" });
+    const src = stubBundle(
+      join(root, "src-msg"),
+      "v1",
+      withCheck("cursor did not move", { ok: false, detail: "moved 1 px on 6 of 6 attempts" }),
+    );
+    const r = install(join(root, "msg", "Work Week Buddy.app"), src);
 
     expect(r.code).toBe(1);
     expect(r.out).not.toContain("could not prove it can tell its own synthetic jiggle");
@@ -252,40 +296,66 @@ describe.runIf(isMac)("install.sh, executed end to end into a scratch tree", () 
     // that cannot get a verdict under those conditions must not stop the
     // install. A gate that fails during normal use is one its owner learns to
     // bypass — which is exactly what happened, twice, before this existed.
-    const src = stubBundle(join(root, "src-inconclusive"), "v1");
-    const dest = join(root, "inconclusive", "Work Week Buddy.app");
-    const plistDir = join(root, "LaunchAgents");
-    rmSync(plistDir, { recursive: true, force: true });
-
-    const r = install(dest, src, [], {
-      WWB_STUB_SELFTEST_OUT: "  self-test: 25 checks · 24 ok · 1 COULD NOT BE MEASURED",
-      WWB_STUB_SELFTEST_EXIT: "0",
-    });
+    const src = stubBundle(
+      join(root, "src-inconclusive"),
+      "v1",
+      withCheck("cursor did not move", {
+        inconclusive: true,
+        detail: "could not measure: the pointer never held still in 6 attempts",
+      }),
+    );
+    rmSync(join(root, "LaunchAgents"), { recursive: true, force: true });
+    const r = install(join(root, "inconclusive", "Work Week Buddy.app"), src);
 
     expect(r.code, r.out).toBe(0);
-    expect(r.out).toContain("COULD NOT BE MEASURED");
+    expect(r.out).toContain("one COULD NOT BE MEASURED");
     // Not reported as a clean pass…
     expect(r.out).not.toContain("self-test passed");
     // …and not treated as a failure either.
     expect(r.out).not.toContain("SELF-TEST FAILED");
     // The install really did continue: launch-at-login is wired up.
-    expect(existsSync(join(plistDir, "com.bpotter.workweekbuddy.plist"))).toBe(true);
+    expect(existsSync(join(root, "LaunchAgents/com.bpotter.workweekbuddy.plist"))).toBe(true);
   });
 
-  it("still reports a clean run as a clean pass", () => {
-    // If every run warned, the warning would stop meaning anything.
-    const src = stubBundle(join(root, "src-clean"), "v1");
-    const dest = join(root, "clean", "Work Week Buddy.app");
-
-    const r = install(dest, src, [], {
-      WWB_STUB_SELFTEST_OUT: "  self-test: 25 checks · 25 ok",
-      WWB_STUB_SELFTEST_EXIT: "0",
-    });
+  it("finishes a first install, and says the app has no permissions yet", () => {
+    // Bug: the gate runs before onboarding can grant anything, so an app asked
+    // about itself fails ten checks on every first install.
+    const src = stubBundle(
+      join(root, "src-first"),
+      "v1",
+      excuseMissingPermissions(RUN_BY_THE_SHELL, {
+        listenEvent: false,
+        postEvent: false,
+        axTrusted: false,
+      }),
+    );
+    rmSync(join(root, "LaunchAgents"), { recursive: true, force: true });
+    const r = install(join(root, "first", "Work Week Buddy.app"), src);
 
     expect(r.code, r.out).toBe(0);
-    expect(r.out).toContain("self-test passed");
-    expect(r.out).not.toContain("COULD NOT BE MEASURED");
+    expect(r.out).toContain("macOS has not granted this app Input Monitoring, Accessibility or both");
+    expect(r.out).not.toContain("self-test passed");
+    expect(r.out).not.toContain("moving the mouse");
+    expect(existsSync(join(root, "LaunchAgents/com.bpotter.workweekbuddy.plist"))).toBe(true);
   });
+
+  it.each(["dies", "freezes"] as const)(
+    "stops when the app %s before it reports",
+    (answer) => {
+      // `open` exits 0 whatever became of the app, so silence has to be a stop.
+      const src = stubBundle(join(root, `src-${answer}`), "v1", answer);
+      const dest = join(root, answer, "Work Week Buddy.app");
+      rmSync(join(root, "LaunchAgents"), { recursive: true, force: true });
+      const r = install(dest, src, ["--selftest-timeout", "3"]);
+
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("NO SELF-TEST REPORT");
+      expect(r.out).not.toContain("SELF-TEST FAILED");
+      expect(existsSync(join(root, "LaunchAgents/com.bpotter.workweekbuddy.plist"))).toBe(false);
+      // A frozen app is not left running with a live event tap.
+      expect(spawnSync("pgrep", ["-f", dest]).status).toBe(1);
+    },
+  );
 
   it("writes a plist launchd will accept, pointing at what it just installed", () => {
     const src = stubBundle(join(root, "src5"), "v1");
