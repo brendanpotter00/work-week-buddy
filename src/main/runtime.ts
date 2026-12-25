@@ -64,6 +64,7 @@ import type {
   FlushResult,
   HoldKind,
   LiveStatus,
+  LocalDate,
   MetricsBundle,
   MetricsPolicy,
   PermissionKey,
@@ -73,12 +74,13 @@ import type {
   TapHealth,
   ToggleChange,
   Toggles,
+  WeekView,
 } from "../shared/ipc-types";
 import { UNPROBED as AUTOSTART_UNPROBED } from "./autostart";
 import { UNPROBED as CODESIGN_UNPROBED } from "./codesign";
 import { createDeadline, type Deadline } from "./deadline";
 import { unconfiguredSync, type SyncSeam } from "./sync-seam";
-import { buildMetrics } from "./metrics";
+import { buildMetrics, buildWeekView } from "./metrics";
 import { PermissionTracker } from "./onboarding";
 
 /** The only push source in the app. The tray and the IPC fan-out both subscribe. */
@@ -104,6 +106,8 @@ export interface AppRuntime {
   /** Synchronous, cheap. Called on every tray refresh. */
   liveStatus(): LiveStatus;
   metrics(policy: MetricsPolicy): Promise<MetricsBundle>;
+  /** One week by its start date, for the dashboard's week arrows. */
+  weekView(policy: MetricsPolicy, weekStart: LocalDate): Promise<WeekView>;
 
   toggles(): Toggles;
   /** Resolves only once the effect is DURABLE — see `setToggle` below. */
@@ -903,6 +907,10 @@ class Runtime implements AppRuntime {
 
   async metrics(policy: MetricsPolicy): Promise<MetricsBundle> {
     return buildMetrics(this.o.db, policy, this.o.policy, this.o.tz, this.now());
+  }
+
+  async weekView(policy: MetricsPolicy, weekStart: LocalDate): Promise<WeekView> {
+    return buildWeekView(this.o.db, policy, this.o.policy, this.o.tz, this.now(), weekStart);
   }
 
   async flushNow(): Promise<FlushResult> {

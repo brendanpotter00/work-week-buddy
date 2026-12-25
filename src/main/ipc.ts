@@ -92,7 +92,7 @@ let statusKeepalive: NodeJS.Timeout | null = null;
 /**
  * Called from the single runtime `change` subscription in `bootstrap.ts`.
  *
- * `metrics-stale` is an INVALIDATION, not the metrics: the six queries take a
+ * `metrics-stale` is an INVALIDATION, not the metrics: the metric queries take a
  * policy the renderer owns and main does not know which one is on screen.
  * Pushing an invalidation and letting the renderer re-ask is one round trip and
  * zero divergence.
@@ -296,6 +296,7 @@ export function registerIpcHandlers(runtime: AppRuntime, deps: IpcDeps): void {
   handle("wwb:app:info", () => appInfo());
   handle("wwb:status:get", () => runtime.liveStatus());
   handle("wwb:metrics:get", (policy) => runtime.metrics(policy));
+  handle("wwb:metrics:week", ({ policy, weekStart }) => runtime.weekView(policy, weekStart));
   handle("wwb:toggles:get", () => runtime.toggles());
   handle("wwb:toggles:set", (change) => runtime.setToggle(change));
 

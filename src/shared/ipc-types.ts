@@ -242,12 +242,39 @@ export interface MachineBreakdown {
   lastSeenMs: number | null;
 }
 
-export interface MetricsBundle {
+/**
+ * Everything the dashboard shows about ONE week — the part the arrows on the
+ * "This week" cards change.
+ *
+ * `MetricsBundle` extends it rather than carrying a copy, so the current week
+ * and a past one are the same shape built by the same function
+ * (`weekViewOf()` in `src/main/metrics.ts`), and the renderer swaps one for
+ * the other whole. A week whose total came from one place and whose bars came
+ * from another could disagree with itself on screen.
+ */
+export interface WeekView {
+  weekStart: LocalDate;
+  /** Where the back arrow goes. `null` on the first week with countable time. */
+  prevWeekStart: LocalDate | null;
+  /** Where the forward arrow goes. `null` means this IS the current week. */
+  nextWeekStart: LocalDate | null;
+  /**
+   * DATA_MODEL query 1, over this week and over the one before it.
+   *
+   * `prevHours` is `null` when the week before ended before tracking began:
+   * nobody measured it, so there is nothing to compare against. A tracked week
+   * with no work in it is `0` and does count as a baseline.
+   */
+  week: { hours: number | null; prevHours: number | null };
+  /** 7 rows, Mon-first, zero-filled */
+  weekBars: WeekBar[];
+  /** query 5 */
+  byMachine: MachineBreakdown[];
+}
+
+export interface MetricsBundle extends WeekView {
   generatedAtMs: number;
   policy: MetricsPolicy;
-  weekStart: LocalDate;
-  /** DATA_MODEL query 1 */
-  week: { hours: number | null; prevHours: number | null };
   /**
    * Query 1, over ONE local day instead of a week — the same `v_merged_day`
    * union, so two Macs awake at once count as one hour and not two.
@@ -265,26 +292,15 @@ export interface MetricsBundle {
    * necessarily a closed figure because yesterday has no open interval.
    */
   today: { date: LocalDate; hours: number | null; prevHours: number | null };
-  /** query 2 */
-  interval: { avgMin: number | null; nIntervals: number };
+  /** query 2, with the all-time totals beside it */
   allTime: {
     avgMin: number | null;
     nIntervals: number;
     hoursTracked: number | null;
     sinceDate: LocalDate | null;
   };
-  /** query 3 */
-  longest: {
-    singleHours: number | null;
-    singleMachineLabel: string | null;
-    singleDate: LocalDate | null;
-    mergedHours: number | null;
-    mergedDate: LocalDate | null;
-  };
   /** query 4, 371 days */
   heatmap: HeatmapDay[];
-  /** 7 rows, Mon-first, zero-filled */
-  weekBars: WeekBar[];
   /**
    * Query 1 again, once per week, OLDEST FIRST — `WEEK_SERIES_WEEKS` entries,
    * the last of which is the week `week.hours` describes and carries the same
@@ -305,8 +321,6 @@ export interface MetricsBundle {
    * would silently widen its bars instead of leaving the untracked weeks empty.
    */
   weekSeries: WeekPoint[];
-  /** query 5 */
-  byMachine: MachineBreakdown[];
   /** query 6, today */
   honesty: { date: LocalDate; naiveSumH: number | null; unionH: number | null };
 }
@@ -800,6 +814,12 @@ export interface InvokeContract {
   "wwb:app:info": { req: void; res: AppInfo };
   "wwb:status:get": { req: void; res: LiveStatus };
   "wwb:metrics:get": { req: MetricsPolicy; res: MetricsBundle };
+  /**
+   * One past week, on demand. Not part of `MetricsBundle`: the bundle is
+   * rebuilt on every interval close, and a year of weeks in it would be some
+   * hundreds of queries to refresh numbers nobody is looking at.
+   */
+  "wwb:metrics:week": { req: { policy: MetricsPolicy; weekStart: LocalDate }; res: WeekView };
   "wwb:toggles:get": { req: void; res: Toggles };
   "wwb:toggles:set": { req: ToggleChange; res: Toggles };
   "wwb:permissions:get": { req: void; res: PermissionSnapshot };
@@ -926,6 +946,7 @@ export const INVOKE_CHANNELS = [
   "wwb:app:info",
   "wwb:status:get",
   "wwb:metrics:get",
+  "wwb:metrics:week",
   "wwb:toggles:get",
   "wwb:toggles:set",
   "wwb:permissions:get",

@@ -1,6 +1,7 @@
 /**
- * The six `docs/DATA_MODEL.md` queries, assembled into one `MetricsBundle` so
- * the dashboard gets everything in a single round trip.
+ * The `docs/DATA_MODEL.md` queries, assembled into one `MetricsBundle` so the
+ * dashboard gets everything in a single round trip. `buildWeekView()` is the
+ * part of it that is about one week, and it answers for any week.
  *
  * This file composes `src/store/queries.ts`; it does not reimplement any of it.
  * The policy knobs still live in `v_countable` and nowhere else — the two extra
@@ -17,17 +18,17 @@ import { apportion } from "../core";
 import {
   addDays,
   avgIntervalAllTime,
-  avgIntervalThisWeek,
-  byMachine,
+  byMachineInWeek,
   countIntervals,
   dayOfWeek,
   heatmap,
+  hoursInWeek,
   hoursOnDate,
   hoursThisWeek,
   localDateOf,
-  longestInterval,
   machineDaySlices,
   policyCte,
+  startOfWeek,
   unionVsSum,
   weekBounds,
   type Policy,
@@ -41,6 +42,7 @@ import type {
   WeekBar,
   WeekBarMachine,
   WeekPoint,
+  WeekView,
 } from "../shared/ipc-types";
 
 const DAY_NAMES: WeekBar["day"][] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -111,19 +113,14 @@ function allTimeTotals(db: DatabaseSync, p: Policy): AllTimeTotals {
   return { hoursTracked: nOrNull(row, "hours_tracked"), sinceDate: sOrNull(row, "since_date") };
 }
 
-interface MachineMeta {
-  label: string | null;
-  lastSeenMs: number | null;
-}
-
-function machineMeta(db: DatabaseSync): Map<string, MachineMeta> {
-  const rows = db.prepare(`SELECT machine_id, label, last_seen_ms FROM machine`).all();
-  const out = new Map<string, MachineMeta>();
+function lastSeenByMachine(db: DatabaseSync): Map<string, number | null> {
+  const rows = db.prepare(`SELECT machine_id, last_seen_ms FROM machine`).all();
+  const out = new Map<string, number | null>();
   for (const raw of rows) {
     const row = raw as Row;
     const id = row["machine_id"];
     if (typeof id !== "string") continue;
-    out.set(id, { label: sOrNull(row, "label"), lastSeenMs: nOrNull(row, "last_seen_ms") });
+    out.set(id, nOrNull(row, "last_seen_ms"));
   }
   return out;
 }
@@ -131,15 +128,16 @@ function machineMeta(db: DatabaseSync): Map<string, MachineMeta> {
 /**
  * The seven bars, each carrying its own per-machine split of the union.
  *
- * TWO SOURCES, ONE NUMBER, ON PURPOSE. `hours` stays the heatmap's figure for
- * that date — `ROUND(SUM(e_ms - s_ms)/3600000, 2)` over `v_merged_day` — which
- * is what the bar has always been and is the same union `hoursOnDate()` and the
- * "This week" card are built on. The split comes from `machineDaySlices()`,
- * which sweeps the same rows. The two agree because they measure the same
- * union in the same milliseconds, and `apportion()` then hands out exactly
- * `hours` so the stack cannot come to anything else even if they ever stopped
- * agreeing. `src/main/metrics.test.ts` pins the agreement itself against
- * `hoursOnDate()` rather than trusting the argument.
+ * TWO SOURCES, ONE NUMBER, ON PURPOSE. `hours` is `hoursOnDate()` — the Today
+ * card's query, over the same `v_merged_day` union the "This week" card is
+ * built on. The split comes from `machineDaySlices()`, which sweeps the same
+ * rows. The two agree because they measure the same union in the same
+ * milliseconds, and `apportion()` then hands out exactly `hours` so the stack
+ * cannot come to anything else even if they ever stopped agreeing.
+ *
+ * NOT READ OUT OF `heatmap`, though the figure is the same and it would save
+ * seven queries: the heatmap stops 371 days back, so a week older than that
+ * would draw seven empty bars under a card that prints its real total.
  *
  * The machine ORDER is `byMachine`'s, which is hours-descending — so the
  * dashboard's darkest shade lands on the Mac that did the most work, every
@@ -150,7 +148,6 @@ function buildWeekBars(
   p: Policy,
   weekFrom: LocalDate,
   machines: ReadonlyArray<{ machineId: string; label: string }>,
-  hoursByDate: ReadonlyMap<string, number>,
 ): WeekBar[] {
   const slices = machineDaySlices(db, p, weekFrom, addDays(weekFrom, 7));
 
@@ -166,10 +163,10 @@ function buildWeekBars(
 
   return DAY_NAMES.map((day, i) => {
     const date = addDays(weekFrom, i);
-    const hours = hoursByDate.get(date) ?? 0;
+    const hours = hoursOnDate(db, p, date);
     const ms = msByDate.get(date) ?? new Map<string, number>();
 
-    // `byMachine` and `machineDaySlices` read the same `v_countable` rows over
+    // `byMachineInWeek` and `machineDaySlices` read the same `v_countable` rows over
     // the same seven days, so an id here that is not there cannot happen. It is
     // appended rather than dropped anyway: a dropped id would be hours credited
     // to a machine the stack never draws, and that is a stack quietly shorter
@@ -195,9 +192,9 @@ function buildWeekBars(
  * The strip's sixteen weeks, OLDEST FIRST.
  *
  * ── ONE SOURCE FOR EVERY WEEKLY FIGURE ON THE PAGE ──────────────────────────
- * Each entry is a call to `hoursThisWeek()`: the same function, the same
- * `policyCte()`, the same `v_merged_day` union that fills `week.hours` and
- * `week.prevHours` two lines apart in `buildMetrics()`. Summing `heatmap`
+ * Each entry is a call to `hoursThisWeek()`: the same `policyCte()` and the
+ * same `v_merged_day` union, through the same `hoursInWeek()`, that fill
+ * `week.hours` and `week.prevHours` in `weekViewOf()`. Summing `heatmap`
  * instead is the tempting version and it is quietly wrong — `heatmap` rounds
  * each DAY to 2dp while `hoursThisWeek` rounds the WEEK'S SUM, so seven rounded
  * days land up to 0.035 h out. That is enough for the newest bar to print a
@@ -256,6 +253,82 @@ function buildWeekSeries(
   return out;
 }
 
+/**
+ * One week, whichever week it is: its total, the week before it to compare
+ * against, its seven bars, its machines, and the two weeks either side of it
+ * that the arrows lead to.
+ *
+ * ── EVERY WEEK GOES THROUGH HERE, THE CURRENT ONE INCLUDED ──────────────────
+ * `buildMetrics()` spreads this into the bundle. A second code path for "past"
+ * weeks would be a second place for the week boundary, the union and the
+ * jiggler exclusion to be decided, and the two would part company silently.
+ *
+ * ── CIVIL DATES ONLY ────────────────────────────────────────────────────────
+ * Each neighbour is `addDays(from, ±7)`, never an instant minus 168 hours. An
+ * hour of DST is enough to put that instant in the wrong week near midnight on
+ * a Monday.
+ *
+ * `weekStart` may be any date inside the week; it is aligned here. A string that
+ * is not a date throws in `startOfWeek()` rather than answering for some other
+ * week.
+ */
+function weekViewOf(
+  db: DatabaseSync,
+  p: Policy,
+  tz: string,
+  nowMs: number,
+  weekStart: LocalDate,
+  sinceDate: LocalDate | null,
+): WeekView {
+  const from = startOfWeek(weekStart, p.weekStart);
+  const thisWeek = weekBounds(nowMs, tz, p.weekStart).from;
+  // Rows that are all sub-floor or all jiggler leave no countable day to start
+  // from. The current week is then the only week there is.
+  const firstWeek = sinceDate === null ? thisWeek : startOfWeek(sinceDate, p.weekStart);
+  const prevFrom = addDays(from, -7);
+  const empty = countIntervals(db) === 0;
+
+  const machines = byMachineInWeek(db, p, { from, toExclusive: addDays(from, 7) });
+  const totalMachineHours = machines.reduce((a, m) => a + m.hours, 0);
+  const lastSeen = lastSeenByMachine(db);
+
+  return {
+    weekStart: from,
+    prevWeekStart: from > firstWeek ? prevFrom : null,
+    nextWeekStart: from < thisWeek ? addDays(from, 7) : null,
+    week: {
+      hours: empty ? null : hoursInWeek(db, p, { from, toExclusive: addDays(from, 7) }),
+      prevHours:
+        from > firstWeek ? hoursInWeek(db, p, { from: prevFrom, toExclusive: from }) : null,
+    },
+    weekBars: buildWeekBars(db, p, from, machines),
+    byMachine: machines.map((m) => ({
+      machineId: m.machineId,
+      label: m.label,
+      hours: m.hours,
+      intervals: m.intervals,
+      meetingHours: m.meetingHours,
+      jigglerHours: m.jigglerHours,
+      // Computed here so the renderer stays arithmetic-free.
+      share: totalMachineHours === 0 ? 0 : m.hours / totalMachineHours,
+      lastSeenMs: lastSeen.get(m.machineId) ?? null,
+    })),
+  };
+}
+
+/** `wwb:metrics:week` — the week the arrows asked for. */
+export function buildWeekView(
+  db: DatabaseSync,
+  wire: MetricsPolicy,
+  base: Policy,
+  tz: string,
+  nowMs: number,
+  weekStart: LocalDate,
+): WeekView {
+  const p = toStorePolicy(wire, base);
+  return weekViewOf(db, p, tz, nowMs, weekStart, allTimeTotals(db, p).sinceDate);
+}
+
 export function buildMetrics(
   db: DatabaseSync,
   wire: MetricsPolicy,
@@ -264,12 +337,7 @@ export function buildMetrics(
   nowMs: number,
 ): MetricsBundle {
   const p = toStorePolicy(wire, base);
-  const wk = weekBounds(nowMs, tz, p.weekStart);
   const empty = countIntervals(db) === 0;
-
-  const week = empty ? null : hoursThisWeek(db, p, tz, nowMs);
-  // The previous week's bounds are this week's, shifted seven calendar days.
-  const prevWeek = empty ? null : hoursThisWeek(db, p, tz, nowMs - WEEK_MS);
 
   // `localDateOf`, not a UTC slice and not `date('now','localtime')`: "today"
   // is the OWNER'S local day, and it has to be the same notion of a day the
@@ -281,69 +349,30 @@ export function buildMetrics(
   const todayH = empty ? null : hoursOnDate(db, p, todayDate);
   const prevDayH = empty ? null : hoursOnDate(db, p, yesterdayDate);
 
-  const thisWeekAvg = avgIntervalThisWeek(db, p, tz, nowMs);
   const allAvg = avgIntervalAllTime(db, p);
   const totals = allTimeTotals(db, p);
-  const longest = longestInterval(db, p);
   const days = applyThresholds(heatmap(db, p, tz, nowMs), wire.heatmapThresholdsH);
-
-  const machines = byMachine(db, p, tz, nowMs);
-  const totalMachineHours = machines.reduce((a, m) => a + m.hours, 0);
-  const meta = machineMeta(db);
-
-  const byDate = new Map(days.map((d) => [d.date, d.count]));
-  const weekBars = buildWeekBars(db, p, wk.from, machines, byDate);
   const weekSeries = buildWeekSeries(db, p, tz, nowMs, empty, totals.sinceDate);
 
   const honesty = unionVsSum(db, p, todayDate);
 
   return {
+    ...weekViewOf(db, p, tz, nowMs, todayDate, totals.sinceDate),
     generatedAtMs: nowMs,
     policy: wire,
-    weekStart: wk.from,
-    week: { hours: week, prevHours: prevWeek },
-    // Built exactly the way `week` is, one line above, and for the same
-    // reason: the Today card and the This week card beside it must not be able
-    // to disagree about which intervals count or about how two overlapping
-    // Macs are merged. `hoursOnDate()` is `hoursThisWeek()` with a day's bounds.
+    // Built exactly the way `week` is, and for the same reason: the Today card
+    // and the This week card beside it must not be able to disagree about which
+    // intervals count or about how two overlapping Macs are merged.
+    // `hoursOnDate()` is `hoursInWeek()` with a day's bounds.
     today: { date: todayDate, hours: todayH, prevHours: prevDayH },
-    interval: {
-      avgMin: thisWeekAvg.n === 0 ? null : thisWeekAvg.minutes,
-      nIntervals: thisWeekAvg.n,
-    },
     allTime: {
       avgMin: allAvg.n === 0 ? null : allAvg.minutes,
       nIntervals: allAvg.n,
       hoursTracked: totals.hoursTracked,
       sinceDate: totals.sinceDate,
     },
-    longest: {
-      singleHours: longest?.kind === "single_interval" ? longest.hours : null,
-      // The machine table is populated by heartbeats pulled from the cloud, so
-      // a machine we have rows for may have no label yet. Fall back to its id
-      // rather than rendering a blank.
-      singleMachineLabel:
-        longest?.kind === "single_interval" && longest.machineId !== null
-          ? (meta.get(longest.machineId)?.label ?? longest.machineId)
-          : null,
-      singleDate: longest?.kind === "single_interval" ? longest.localDate : null,
-      mergedHours: longest?.kind === "merged_session" ? longest.hours : null,
-      mergedDate: longest?.kind === "merged_session" ? longest.localDate : null,
-    },
     heatmap: days,
-    weekBars,
     weekSeries,
-    byMachine: machines.map((m) => ({
-      machineId: m.machineId,
-      label: m.label,
-      hours: m.hours,
-      intervals: m.intervals,
-      meetingHours: m.meetingHours,
-      jigglerHours: m.jigglerHours,
-      // Computed here so the renderer stays arithmetic-free.
-      share: totalMachineHours === 0 ? 0 : m.hours / totalMachineHours,
-      lastSeenMs: meta.get(m.machineId)?.lastSeenMs ?? null,
-    })),
     honesty: {
       date: todayDate,
       naiveSumH: empty ? null : honesty.naiveSumH,

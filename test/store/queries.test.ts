@@ -1,5 +1,5 @@
 /**
- * The six metric queries, against a seeded database, with every expected number
+ * The metric queries, against a seeded database, with every expected number
  * computed by hand from the fixture in `test/fakes/seed-db.ts`:
  *
  *   Mon 2026-08-17  personal 09:00–10:00   1 h
@@ -14,12 +14,10 @@ import { describe, it, expect } from "vitest";
 import { DEFAULT_POLICY, type Policy } from "../../src/store/policy";
 import {
   avgIntervalAllTime,
-  avgIntervalThisWeek,
   byMachine,
   heatmap,
   hoursOnDate,
   hoursThisWeek,
-  longestInterval,
   machineDaySlices,
   unionVsSum,
 } from "../../src/store/queries";
@@ -88,7 +86,6 @@ describe("metrics", () => {
     seedWeek(db);
     // (3600 + 3600 + 3600) / 3 = 3600 s = 60.0 min. Merging would have said
     // two "intervals" of 1.5 h and 1 h.
-    expect(avgIntervalThisWeek(db, P, "UTC", NOW_IN_WEEK)).toEqual({ minutes: 60, n: 3 });
     expect(avgIntervalAllTime(db, P)).toEqual({ minutes: 60, n: 3 });
   });
 
@@ -96,40 +93,7 @@ describe("metrics", () => {
     const db = openTestDb();
     seedWeek(db);
     const graced: Policy = { ...P, graceS: 60 };
-    expect(avgIntervalThisWeek(db, graced, "UTC", NOW_IN_WEEK)).toEqual({ minutes: 61, n: 3 });
-  });
-
-  it("3) longest — the merged session beats the longest single interval", () => {
-    const db = openTestDb();
-    seedWeek(db);
-    expect(longestInterval(db, P)).toEqual({
-      kind: "merged_session",
-      hours: 1.5,
-      localDate: "2026-08-17",
-      machineId: null,
-    });
-  });
-
-  it("3b) longest — a single interval wins when nothing merges", () => {
-    const db = openTestDb();
-    seed(db, [
-      { id: "long", machineId: "work", start: "2026-08-18T08:00:00Z", end: "2026-08-18T11:00:00Z" },
-      { id: "short", machineId: "personal", start: "2026-08-18T13:00:00Z", end: "2026-08-18T14:00:00Z" },
-    ]);
-    expect(longestInterval(db, P)).toEqual({
-      kind: "single_interval",
-      hours: 3,
-      localDate: "2026-08-18",
-      machineId: "work",
-    });
-  });
-
-  it("3c) longest is null when nothing is countable", () => {
-    const db = openTestDb();
-    seed(db, [
-      { id: "bump", machineId: "personal", start: "2026-08-18T08:00:00Z", end: "2026-08-18T08:00:30Z" },
-    ]);
-    expect(longestInterval(db, P)).toBeNull();
+    expect(avgIntervalAllTime(db, graced)).toEqual({ minutes: 61, n: 3 });
   });
 
   it("4) heatmap — one row per local day, with levels", () => {

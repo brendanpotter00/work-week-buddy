@@ -55,6 +55,7 @@ import { WINDOW_SIZE } from "@/shared/constants";
 import type { MetricsBundle, WeekPoint } from "@/shared/ipc-types";
 import {
   cardByLabel,
+  cardSub,
   cardValue,
   defaultHandlers,
   installBridge,
@@ -117,7 +118,12 @@ async function mount(
 ): Promise<HTMLElement> {
   installBridge(makeBridge(defaultHandlers(bundle)));
   const { container } = renderApp(<App />, theme);
-  await waitFor(() => expect(container.querySelector('[data-slot="week-strip"]')).not.toBeNull());
+  // The strip is on the page before the bundle is, with nothing in it, so its
+  // presence says nothing about the data. This line stays blank until the
+  // bundle lands, and prints a count even when the bundle holds no hours.
+  await waitFor(() =>
+    expect(cardSub(cardByLabel(container, "Avg interval · all time")).trim()).not.toBe(""),
+  );
   return container;
 }
 

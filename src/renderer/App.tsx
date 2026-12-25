@@ -63,7 +63,8 @@ import {
 } from "@/renderer/components/ui/dropdown-menu";
 import { Separator } from "@/renderer/components/ui/separator";
 import { Switch } from "@/renderer/components/ui/switch";
-import { formatLocalDate, formatMonthYear } from "@/renderer/lib/format-date";
+import { WeekStepper } from "@/renderer/components/week-stepper";
+import { formatMonthYear, formatWeekOf } from "@/renderer/lib/format-date";
 import { useWeekdayGutter } from "@/renderer/lib/heatmap-gutter";
 import { machineShades, type Ramp } from "@/renderer/lib/machine-shades";
 import { useTheme } from "@/renderer/lib/theme-provider";
@@ -74,6 +75,7 @@ import {
   useMetrics,
   useNowMs,
   useToggles,
+  useWeekView,
 } from "@/renderer/lib/ipc";
 import { useResolvedTheme } from "@/renderer/lib/use-resolved-theme";
 import { useThemeMirror } from "@/renderer/lib/use-theme-mirror";
@@ -88,6 +90,7 @@ import {
   formatDuration,
   formatHeaderDate,
   formatHours,
+  formatPastWeekDelta,
   formatWeekDelta,
   hoursToday,
 } from "@/shared/format";
@@ -124,7 +127,7 @@ const HEATMAP_RAMP: { light: Ramp; dark: Ramp } = {
 const HEATMAP_FONT_SIZE = 11;
 const HEATMAP_WEEKDAY_LABELS = ["mon", "wed", "fri"] as const;
 
-/** The fallback series: no machine has a countable interval this week. */
+/** The fallback series: no machine has a countable interval in the week shown. */
 const chartConfig = {
   hours: { label: "Hours", color: "var(--foreground)" },
 } satisfies ChartConfig;
@@ -225,7 +228,7 @@ function WeekChart({
           <XAxis dataKey="day" tickLine={false} axisLine={false} tickMargin={8} fontSize={11} />
           <ChartTooltip content={<ChartTooltipContent />} />
           {series.length === 0 ? (
-            // First run: nothing countable this week, so there is nothing to
+            // Nothing countable in the week shown, so there is nothing to
             // stack. The bar this dashboard has always had, unchanged — an
             // empty chart with no <Bar> at all would lose the zero baseline.
             <Bar dataKey="hours" fill="var(--color-hours)" radius={3} maxBarSize={34} />
@@ -306,7 +309,7 @@ function StatCard({
   unit,
   sub,
   warn = false,
-  className = "",
+  action,
 }: {
   label: string;
   /** `null` renders '—'. A real 0 renders '0'. They are different things. */
@@ -314,15 +317,17 @@ function StatCard({
   unit?: string;
   sub?: string | null;
   warn?: boolean;
-  /** The card's share of the stat row's grid — see the row's own comment. */
-  className?: string;
+  /** Controls for the card's top right corner. */
+  action?: React.ReactNode;
 }): React.ReactElement {
   return (
     <div
       data-slot="stat-card"
-      className={`rounded-lg border border-border bg-card px-4 py-3.5 ${className}`}
+      className="relative rounded-lg border border-border bg-card px-4 py-3.5"
     >
-      <div className="text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase">
+      <div
+        className={`text-[11px] font-medium tracking-[0.06em] text-muted-foreground uppercase ${action ? "pr-12" : ""}`}
+      >
         {label}
       </div>
       <div className="mt-2 flex items-baseline gap-1">
@@ -339,10 +344,13 @@ function StatCard({
           </span>
         ) : null}
       </div>
-      {/* Always rendered — a non-breaking space when empty — so the four cards
+      {/* Always rendered — a non-breaking space when empty — so the cards
           keep identical heights on first run and the grid does not reflow when
           the data arrives. PRD §4. */}
       <div className="mt-1.5 text-xs text-muted-foreground">{sub ?? " "}</div>
+      {/* Out of the flow: a 24px button in the label's row would push this
+          card's number 8px below the ones beside it. */}
+      {action ? <div className="absolute top-2.5 right-2">{action}</div> : null}
     </div>
   );
 }
@@ -388,6 +396,16 @@ export function App(): React.ReactElement {
 
   const status = statusQ.data;
   const metrics = metricsQ.data;
+  // The week the arrows are on. ONE for both "This week" cards and for "By
+  // machine" beside the chart: two cards stepping separately would put two
+  // different weeks on one page under headings that read the same.
+  const weekQ = useWeekView(metrics);
+  const week = weekQ.view;
+  const onCurrentWeek = week === null || week.nextWeekStart === null;
+  const weekLabel =
+    onCurrentWeek || metrics === null
+      ? "This week"
+      : formatWeekOf(week.weekStart, metrics.weekStart);
   const toggles = togglesQ.data;
 
   // Armed only while an interval is open. §5.7.
@@ -409,19 +427,25 @@ export function App(): React.ReactElement {
     ? hoursToday(status, metricsPolicy, nowMs)
     : (metrics?.today.hours ?? null);
 
-  const errors = [statusQ.error, metricsQ.error, appInfoQ.error, togglesQ.error].filter(
-    (e): e is string => e !== null,
-  );
+  const errors = [
+    statusQ.error,
+    metricsQ.error,
+    weekQ.error,
+    appInfoQ.error,
+    togglesQ.error,
+  ].filter((e): e is string => e !== null);
   const { reload: reloadStatus } = statusQ;
   const { reload: reloadMetrics } = metricsQ;
+  const { reload: reloadWeek } = weekQ;
   const { reload: reloadAppInfo } = appInfoQ;
   const { reload: reloadToggles } = togglesQ;
   const retry = React.useCallback(() => {
     reloadStatus();
     reloadMetrics();
+    reloadWeek();
     reloadAppInfo();
     reloadToggles();
-  }, [reloadStatus, reloadMetrics, reloadAppInfo, reloadToggles]);
+  }, [reloadStatus, reloadMetrics, reloadWeek, reloadAppInfo, reloadToggles]);
 
   return (
     <div data-view="dashboard" className="min-h-svh bg-background">
@@ -546,33 +570,27 @@ export function App(): React.ReactElement {
           </div>
         </section>
 
-        {/* Stat row — TWO ROWS OF A SIX-COLUMN GRID, not five columns.
-            Five is prime, so any equal-column grid that is not 1 or 5 wide
-            leaves the last card stranded on a row of its own, and five equal
-            columns at the window's own minimum (880px, `WINDOW_SIZE.dashboard`)
-            gives each card 122px of content — an 11px uppercase label like
-            "AVG INTERVAL · ALL TIME" wraps to two lines in that.
-
-            So: `span-3 + span-3` fills row one and `span-2 × 3` fills row two,
-            exactly, at every width. The split is also the meaning — the two
-            TOTALS ("how much have I worked") lead, and the three per-interval
-            figures ("what shape are my sessions") sit under them.
-
-            `sm:`, not `lg:`. The dashboard's minWidth is 880px, which is BELOW
-            Tailwind's lg breakpoint of 1024 — so an `lg:` grid silently falls
-            back to `sm:grid-cols-2` for every window between 880 and 1023, and
-            that is the range the orphan would have appeared in. */}
-        <section
-          data-slot="stat-row"
-          className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-6"
-        >
+        {/* `sm:`, not `lg:`. The dashboard's minWidth is 880px
+            (`WINDOW_SIZE.dashboard`), which is BELOW Tailwind's lg breakpoint
+            of 1024 — so an `lg:` grid silently falls back to one column for
+            every window between 880 and 1023. */}
+        <section data-slot="stat-row" className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <StatCard
-            className="sm:col-span-3"
-            label="This week"
-            value={metrics ? formatHours(metrics.week.hours) : null}
+            label={weekLabel}
+            value={week ? formatHours(week.week.hours) : null}
             unit="h"
-            sub={metrics ? formatWeekDelta(metrics.week.hours, metrics.week.prevHours) : null}
-            warn={keyboardBroken}
+            sub={
+              week
+                ? (onCurrentWeek ? formatWeekDelta : formatPastWeekDelta)(
+                    week.week.hours,
+                    week.week.prevHours,
+                  )
+                : null
+            }
+            // The banner is about the tap as it is NOW, so it says nothing
+            // about a week that is already over.
+            warn={keyboardBroken && onCurrentWeek}
+            action={<WeekStepper view={week} goTo={weekQ.goTo} />}
           />
           {/* TODAY, AND IT IS THE MENU BAR'S NUMBER.
               `hoursToday()` from `src/shared/format.ts` — the same call the
@@ -589,7 +607,6 @@ export function App(): React.ReactElement {
               arrived, and being closed-only it can only ever be behind, never
               ahead of what the close rule will write. */}
           <StatCard
-            className="sm:col-span-3"
             label="Today"
             value={formatHours(todayHours)}
             unit="h"
@@ -597,17 +614,6 @@ export function App(): React.ReactElement {
             warn={keyboardBroken}
           />
           <StatCard
-            className="sm:col-span-2"
-            label="Avg interval · week"
-            value={
-              metrics?.interval.avgMin != null
-                ? formatDuration(metrics.interval.avgMin * 60_000)
-                : null
-            }
-            sub={metrics ? `${formatCount(metrics.interval.nIntervals)} intervals` : null}
-          />
-          <StatCard
-            className="sm:col-span-2"
             label="Avg interval · all time"
             value={
               metrics?.allTime.avgMin != null
@@ -615,20 +621,6 @@ export function App(): React.ReactElement {
                 : null
             }
             sub={metrics ? `${formatCount(metrics.allTime.nIntervals)} intervals` : null}
-          />
-          <StatCard
-            className="sm:col-span-2"
-            label="Longest interval"
-            value={
-              metrics?.longest.singleHours != null
-                ? formatDuration(metrics.longest.singleHours * 3_600_000)
-                : null
-            }
-            sub={
-              metrics?.longest.singleDate
-                ? `${formatLocalDate(metrics.longest.singleDate)} · ${metrics.longest.singleMachineLabel ?? "unknown"}`
-                : null
-            }
           />
         </section>
 
@@ -715,18 +707,25 @@ export function App(): React.ReactElement {
         {/* Bottom split */}
         <section className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-[1.4fr_1fr]">
           <div className="rounded-lg border border-border bg-card px-5 py-5">
-            <h2 className="font-heading text-sm font-medium">This week</h2>
-            <WeekChart bars={metrics?.weekBars ?? []} resolvedTheme={resolvedTheme} />
+            <div className="flex items-center justify-between">
+              <h2 className="font-heading text-sm font-medium">{weekLabel}</h2>
+              {/* Negative margins: 24px buttons on a 20px heading would push
+                  the chart down out of line with the card beside it. */}
+              <WeekStepper view={week} goTo={weekQ.goTo} className="-my-0.5 -mr-2" />
+            </div>
+            <WeekChart bars={week?.weekBars ?? []} resolvedTheme={resolvedTheme} />
           </div>
 
           <div className="rounded-lg border border-border bg-card px-5 py-5">
             <div className="flex items-baseline justify-between">
               <h2 className="font-heading text-sm font-medium">By machine</h2>
-              <span className="text-xs text-muted-foreground">this week</span>
+              <span className="text-xs text-muted-foreground">
+                {onCurrentWeek ? "this week" : weekLabel}
+              </span>
             </div>
             <div className="mt-4 flex flex-col gap-3.5">
-              {metrics && metrics.byMachine.length > 0 ? (
-                metrics.byMachine.map((m) => (
+              {week && week.byMachine.length > 0 ? (
+                week.byMachine.map((m) => (
                   <div key={m.machineId} data-slot="machine-row">
                     <div className="flex items-baseline justify-between text-sm">
                       <span className="flex items-center gap-2">
@@ -749,7 +748,7 @@ export function App(): React.ReactElement {
                 ))
               ) : (
                 <div data-slot="machine-row" className="text-sm text-muted-foreground">
-                  — no machine has recorded time this week
+                  — no machine has recorded time {onCurrentWeek ? "this week" : "that week"}
                 </div>
               )}
             </div>

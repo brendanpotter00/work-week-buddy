@@ -192,21 +192,28 @@ FROM v_merged_day WHERE local_date = :d;
 SELECT ROUND(SUM(e_ms - s_ms) / 3600000.0, 2) AS hours
 FROM v_merged_day WHERE local_date >= :week_from AND local_date < :week_to;
 
--- 2) AVERAGE INTERVAL LENGTH — over raw intervals, NOT merged islands.
+-- 1d) ANY OTHER WEEK — what the dashboard's week arrows show. No new SQL here
+--     either: query 1 for the total and the week before it, 1b for each of the
+--     seven bars, query 5 for the machines, all with that week's own bounds.
+--     The current week goes through the same function (weekViewOf() in
+--     src/main/metrics.ts), so a past week cannot be counted by other rules.
+--
+--     A neighbouring week is this week's civil date plus or minus seven days,
+--     for the reason 1c gives. The arrows stop at the week holding
+--     MIN(local_date), and that week has no "vs the week before": nobody was
+--     measuring, so there is nothing to compare it with.
+--
+--     The bars are NOT read out of query 4, whose window ends 371 days back. An
+--     older week would draw seven empty bars under its real total.
+
+-- 2) AVERAGE INTERVAL LENGTH, ALL TIME — over raw intervals, NOT merged islands.
 --    The interval is the unit; merging would blend two machines into one "interval".
-WITH wk AS (SELECT date('now','localtime','-6 days','weekday 1') AS mon)
 SELECT ROUND(AVG(duration_s + grace_s) / 60.0, 1) AS avg_interval_min,
        COUNT(*)                                    AS n_intervals
-FROM v_countable, wk
-WHERE local_date >= wk.mon AND local_date < date(wk.mon, '+7 days');
+FROM v_countable;
 
--- 3) LONGEST INTERVAL — two ways, because they answer different questions.
-SELECT 'single_interval' AS kind, machine_id, local_date,
-       ROUND(MAX(duration_s + grace_s)/3600.0, 2) AS hours
-FROM v_countable
-UNION ALL
-SELECT 'merged_session', NULL, local_date, ROUND(MAX(e_ms - s_ms)/3600000.0, 2)
-FROM v_merged_day GROUP BY local_date ORDER BY hours DESC LIMIT 1;
+-- 3) Retired with the "Longest interval" card. The number is not reused: the code
+--    cites the queries after it by number.
 
 -- 4) PER-DAY HEATMAP. react-activity-calendar wants {date, count, level}.
 --    371 days so the calendar always has a full year plus the partial week.
@@ -217,8 +224,9 @@ FROM v_merged_day
 WHERE local_date >= date('now','localtime','-371 days')
 GROUP BY local_date ORDER BY local_date;
 
--- 5) PER-MACHINE BREAKDOWN. A plain SUM is correct here: one machine's own
---    intervals are disjoint by construction, so there is nothing to merge.
+-- 5) PER-MACHINE BREAKDOWN, for this week or, with its bounds, any other. A plain
+--    SUM is correct here: one machine's own intervals are disjoint by
+--    construction, so there is nothing to merge.
 WITH wk AS (SELECT date('now','localtime','-6 days','weekday 1') AS mon)
 SELECT m.label, i.machine_id,
        ROUND(SUM(i.duration_s + i.grace_s)/3600.0, 2) AS hours,
