@@ -114,8 +114,8 @@ One page. Notion-flavored, light and dark. Reads the local mirror only, so it pa
 It shows:
 
 - **Live status** — working or idle, current interval length, which machine, when the last signal was
-- **This week** — total hours and the change from the week before, with arrows to step back through earlier weeks, as far as the first week with data
-- **All time** — average interval
+- **This week** — total hours, days worked, and the change from the week before, with arrows to step back through earlier weeks, as far as the first week with data
+- **All time** — average interval, average week
 - **Activity heatmap** — hours per day, 12 months, GitHub-style squares, 5 shades
 - **This week bar chart** — seven bars, for the week the arrows are on
 - **By machine** — hours per machine for that same week, with meeting hours and jiggler hours broken out

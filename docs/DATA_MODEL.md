@@ -224,8 +224,9 @@ FROM v_merged_day
 WHERE local_date >= date('now','localtime','-371 days')
 GROUP BY local_date ORDER BY local_date;
 
--- 5) PER-MACHINE BREAKDOWN, for the current week or, with its bounds, any other. A plain SUM is correct here: one machine's own
---    intervals are disjoint by construction, so there is nothing to merge.
+-- 5) PER-MACHINE BREAKDOWN, for this week or, with its bounds, any other. A plain
+--    SUM is correct here: one machine's own intervals are disjoint by
+--    construction, so there is nothing to merge.
 WITH wk AS (SELECT date('now','localtime','-6 days','weekday 1') AS mon)
 SELECT m.label, i.machine_id,
        ROUND(SUM(i.duration_s + i.grace_s)/3600.0, 2) AS hours,

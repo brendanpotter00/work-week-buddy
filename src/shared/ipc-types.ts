@@ -248,7 +248,7 @@ export interface MachineBreakdown {
  *
  * `MetricsBundle` extends it rather than carrying a copy, so the current week
  * and a past one are the same shape built by the same function
- * (`buildWeekView()` in `src/main/metrics.ts`), and the renderer swaps one for
+ * (`weekViewOf()` in `src/main/metrics.ts`), and the renderer swaps one for
  * the other whole. A week whose total came from one place and whose bars came
  * from another could disagree with itself on screen.
  */
