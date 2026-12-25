@@ -673,16 +673,25 @@ node pin → npm ci → package → codesign → stop the LaunchAgent → replac
   would otherwise relaunch the app from a half-copied bundle.
 - The self-test is a **hard gate**. If it fails, the app cannot tell its own
   synthetic jiggle from human input, and hours inflate with fake time without
-  anything looking wrong.
+  anything looking wrong — or the jiggle moves the pointer.
+- macOS launches the app for it (`open -n -g -W`). As a child of the installer's
+  shell it would be judged by the terminal's permissions. `open` returns 0
+  whatever the app's exit status was, so the verdict is the `ok` field of the
+  JSON report, and no report within `--selftest-timeout` (60 s) stops the
+  install.
+- A check with nothing to judge because the app lacks a permission reports
+  `COULD NOT BE MEASURED`, not a failure: on a first install the app has neither
+  yet. A wrong answer still fails, whatever is granted.
 - `doctor` is deliberately **not** a gate. On a first install the permissions
   have not been granted yet, so it is red by construction at that point;
   aborting on it would mean launch-at-login is never installed on precisely the
   run that needs it.
 
 Every destination is overridable (`--dest`, `--app-src`, `--identity`,
-`--plist-dir`, `--log-dir`, `--no-sign`, `--no-launchctl`) for one reason: so the
-whole flow can be executed into `$TMPDIR` by a test. Nothing about the real
-install path is optional, and the defaults are the real paths.
+`--plist-dir`, `--log-dir`, `--selftest-timeout`, `--no-sign`, `--no-launchctl`)
+for one reason: so the whole flow can be executed into `$TMPDIR` by a test.
+Nothing about the real install path is optional, and the defaults are the real
+paths.
 
 ### There is no `scripts/bringup-cloud.sh`
 

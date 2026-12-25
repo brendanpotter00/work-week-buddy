@@ -145,7 +145,8 @@ Details, including why there are no conflicts, are in `docs/DATA_MODEL.md`.
 2. npm run build
 3. codesign --force --deep --sign "WWT Local Signing" "Work Week Buddy.app"
 4. cp -R to /Applications          # always this exact path; the grant binds to it
-5. --selftest                      # HARD GATE: tagged jiggle round-trips as ours
+5. open … --args --selftest        # HARD GATE: tagged jiggle round-trips as ours.
+                                   # `open`, or the terminal's permissions are tested
 6. install the LaunchAgent
 7. doctor                          # must print all-green before install exits
 ```

@@ -1138,7 +1138,7 @@ granted & KEYBOARD_BITS === KEYBOARD_BITS   →  all three keyboard bits survive
 granted & KEYBOARD_BITS === 0n              →  Input Monitoring denied → red banner, tracking continues
 ```
 
-Partial survival has never been observed; treat anything other than full survival as denied.
+Partial survival is what a denial looks like. Measured on macOS 26.5.1, for a process without Input Monitoring: keyDown and keyUp are stripped, flagsChanged stays (`0x1000`), and `CGEventTapIsEnabled` is false. Treat anything other than full survival as denied.
 
 ### The self-test
 
