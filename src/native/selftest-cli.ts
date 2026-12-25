@@ -72,9 +72,10 @@ export function excuseMissingPermissions(
  * What can be judged before macOS has ever asked about this app: every first
  * install, because the installer's gate comes before the app's first launch.
  *
- * Creating the tap raises macOS's prompt, once, and every process after that
- * reads as already refused. Spent here, it leaves the setup window telling a new
- * owner that macOS will not ask again, on the launch that was meant to ask.
+ * Creating the tap, or one `AXIsProcessTrusted()`, makes macOS record a refusal,
+ * and every process after that reads as already refused. Done here, it leaves the
+ * setup window telling a new owner that macOS will not ask again, on the launch
+ * that was meant to ask.
  */
 export function firstInstallReport(needNothing: readonly SelfTestCheck[]): SelfTestReport {
   const checks: SelfTestCheck[] = [

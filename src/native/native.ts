@@ -1741,7 +1741,7 @@ export function abiChecks(): SelfTestCheck[] {
   ];
 }
 
-/** Every remaining declaration, called once, harmlessly. Asks for nothing either. */
+/** The other declarations that need no permission, each called once. Same limit. */
 export function harmlessChecks(): SelfTestCheck[] {
   // TIMED, not just called. These two walk the CoreMediaIO and CoreAudio device
   // lists, which are synchronous round trips to `coreaudiod` and the camera

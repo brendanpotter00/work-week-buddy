@@ -989,7 +989,7 @@ class Runtime implements AppRuntime {
     // `keyboardBitsGranted` comes off the live tap's granted mask, so with no
     // tap listed there is no mask to be missing anything: the tap is the fault,
     // `tap_lost` below names it, and either line here would send the owner to
-    // System Settings over a permission he has. It also covers a null status:
+    // System Settings over a permission already granted. It also covers a null status:
     // the few milliseconds between the constructor and `start()`, and the entire
     // life of a `--doctor` process, which installs no tap at all and so
     // reported a healthy Mac as degraded. AGENTS.md silent-failure #16.
