@@ -50,6 +50,8 @@ export class FakeSignalSource implements SignalSource {
   /** Every jiggle that was posted, as epoch ms. Assert on length, not on side effects. */
   readonly jiggles: number[] = [];
   keepAwake = false;
+  /** macOS saying no to a new assertion. */
+  refuseKeepAwake = false;
   restarts = 0;
   /** True → `CGEventTapEnable(true)` is refused and only a full rebuild works. */
   reviveRefusesEnable = false;
@@ -159,7 +161,12 @@ export class FakeSignalSource implements SignalSource {
   }
 
   setKeepAwake(on: boolean): void {
+    if (on && this.refuseKeepAwake) throw new Error("native: IOPMAssertionCreateWithName rc=-1");
     this.keepAwake = on;
+  }
+
+  keepAwakeActive(): boolean {
+    return this.keepAwake;
   }
 
   permissions(): Permissions {

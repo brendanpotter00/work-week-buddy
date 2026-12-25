@@ -199,9 +199,15 @@ The only qualifier left on the mic is a **60-second floor**, and it lives in `sr
 
 ```
 create rc=0 assertionID=38450
-pmset -g assertions  →  visible by name, count 1
+pmset -g assertions  →  visible by name, one row per type
 after release        →  gone
 ```
+
+**Both types are needed.** The display assertion keeps the system awake only while the display is lit: `powerd` releases its own "Prevent sleep while display is on" when the display goes off, so a hot corner or `pmset displaysleepnow` would then leave idle system sleep free to run. Apple's `powerd` source maps the display type to the display effect only.
+
+**Nothing but the switch touches the switch's assertions.** The self-test creates and releases its own. `IOPMAssertionCopyProperties(id)` returns NULL once an assertion is gone, and is what the app asks on its five-minute check, on resume and on unlock.
+
+**What no assertion stops** (`IOPMLib.h`): closing a portable's lid, Apple menu › Sleep, and low battery sleep. Automatic logout after inactivity, or a company agent that locks the screen itself, can also still win; the app reads the first and cannot see the second. It does not try to get around any of them.
 
 Electron's `powerSaveBlocker` does reach the same API internally and is acceptable.
 

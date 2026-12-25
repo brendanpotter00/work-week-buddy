@@ -95,6 +95,10 @@ export class MacSignalSource implements SignalSource {
     native.setKeepAwake(on);
   }
 
+  keepAwakeActive(): boolean {
+    return native.keepAwakeActive();
+  }
+
   permissions(): Permissions {
     return native.permissions();
   }

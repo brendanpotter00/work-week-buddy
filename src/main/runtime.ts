@@ -69,6 +69,7 @@ import type {
   MetricsPolicy,
   PermissionKey,
   PermissionSnapshot,
+  PowerPolicy,
   SelfTestResult,
   SignalKind,
   TapHealth,
@@ -79,6 +80,7 @@ import type {
 import { UNPROBED as AUTOSTART_UNPROBED } from "./autostart";
 import { UNPROBED as CODESIGN_UNPROBED } from "./codesign";
 import { createDeadline, type Deadline } from "./deadline";
+import { log } from "./log";
 import { unconfiguredSync, type SyncSeam } from "./sync-seam";
 import { buildMetrics, buildWeekView } from "./metrics";
 import { PermissionTracker } from "./onboarding";
@@ -137,6 +139,11 @@ export interface AppRuntime {
   onResume(atMs: number, suspendedAtMs: number | null): Promise<void>;
   onScreenLock(atMs: number): void;
   onScreenUnlock(atMs: number): void;
+  /**
+   * macOS announced a shutdown, which anyone can still cancel. Nothing is torn
+   * down here: if it goes through, quit runs `stop()`.
+   */
+  onShutdown(atMs: number): Promise<void>;
 
   /** The watchdog's read-only report. Never posts anything. */
   onWatchdogTick(status: NativeStatus, atMs: number): void;
@@ -234,6 +241,15 @@ export interface RuntimeOptions {
     read(): SelfTestResult | null;
     write(result: SelfTestResult): void | Promise<void>;
   };
+  /** Where the Keep awake switch is kept between launches. */
+  readonly keepAwakeStore?: {
+    read(): boolean;
+    write(on: boolean): void | Promise<void>;
+  };
+  /** Injected for the same reason as `autostart`: each of these shells out. */
+  readonly powerPolicy?: () => Promise<PowerPolicy>;
+  readonly powerContext?: () => Promise<string>;
+  readonly keepAwakeLog?: () => string[];
   /**
    * The two identity reads the doctor makes — "will this Mac start the app at
    * login, and is this bundle still the one the grants belong to".
@@ -288,7 +304,10 @@ class Runtime implements AppRuntime {
   private lastSignalMsEver: number | null = null;
   private lastSignalKind: SignalKind | null = null;
 
+  /** What the owner asked for. `keepAwakeRefused` is macOS disagreeing. */
   private keepAwake = false;
+  private keepAwakeRefused = false;
+  private powerPolicy: PowerPolicy | null = null;
   private started = false;
   private stopped = false;
 
@@ -376,6 +395,14 @@ class Runtime implements AppRuntime {
 
     const status = await this.o.source.start((raw) => this.onRawSignal(raw));
     this.applyStatus(status, at);
+
+    this.keepAwake = this.o.keepAwakeStore?.read() ?? false;
+    if (this.keepAwake) this.holdKeepAwake();
+    log.info(
+      `keep-awake: start — ${this.keepAwake ? "restoring the saved switch" : "saved off"}; ` +
+        `macOS holds it: ${this.o.source.keepAwakeActive() ? "yes" : "no"}`,
+    );
+    void this.refreshPowerPolicy();
   }
 
   async stop(reason: EndReason = "app_quit"): Promise<void> {
@@ -408,6 +435,64 @@ class Runtime implements AppRuntime {
     // and whoever closes the database next needs to be able to say "and nothing
     // of yours is still running".
     await this.sync.stop().catch(() => undefined);
+  }
+
+  // ── keep awake ───────────────────────────────────────────────────────────
+
+  /** A refusal shows the switch off, and every later check tries again. */
+  private holdKeepAwake(): void {
+    const wasRefused = this.keepAwakeRefused;
+    try {
+      this.o.source.setKeepAwake(true);
+      this.keepAwakeRefused = false;
+    } catch (err) {
+      this.keepAwakeRefused = true;
+      log.error("keep-awake: macOS refused it", err);
+    }
+    if (wasRefused !== this.keepAwakeRefused) this.emit("toggles");
+  }
+
+  private verifyKeepAwake(): void {
+    if (!this.keepAwake || this.stopped || this.o.source.keepAwakeActive()) return;
+    log.warn("keep-awake: the switch is on but macOS does not hold it — creating it again");
+    this.holdKeepAwake();
+  }
+
+  private async refreshPowerPolicy(): Promise<void> {
+    if (!this.o.powerPolicy) return;
+    const before = this.keepAwakeNotes().join("\n");
+    this.powerPolicy = await this.o.powerPolicy().catch(() => null);
+    if (before !== this.keepAwakeNotes().join("\n")) this.emit("toggles");
+  }
+
+  private keepAwakeNotes(): string[] {
+    if (!this.keepAwake) return [];
+    if (this.keepAwakeRefused) {
+      return ["macOS refused to keep this Mac awake. Turn the switch on to try again."];
+    }
+    const notes = ["Closing the lid or a low battery still sleeps this Mac."];
+    const p = this.powerPolicy;
+    if (p?.autoLogoutS != null) {
+      notes.push(
+        `This Mac logs you out after ${String(Math.round(p.autoLogoutS / 60))} idle minutes. ` +
+          "Keep awake cannot stop that.",
+      );
+    }
+    if (p?.managedScreenLock) {
+      notes.push("A company rule manages the screen lock on this Mac and can still lock it.");
+    }
+    return notes;
+  }
+
+  private logPowerState(event: string): void {
+    const state =
+      `keep-awake: ${event} — switch ${this.keepAwake ? "on" : "off"}, ` +
+      `macOS holds it: ${this.o.source.keepAwakeActive() ? "yes" : "no"}`;
+    log.info(state);
+    void this.o
+      .powerContext?.()
+      .then((context) => log.info(`keep-awake: ${event} — ${context}`))
+      .catch(() => undefined);
   }
 
   // ── the signal path ──────────────────────────────────────────────────────
@@ -573,7 +658,8 @@ class Runtime implements AppRuntime {
     const available = p.accessibility === "granted";
     return {
       jiggler: this.state.jiggler,
-      keepAwake: this.keepAwake,
+      keepAwake: this.keepAwake && !this.keepAwakeRefused,
+      keepAwakeNotes: this.keepAwakeNotes(),
       paused: this.state.paused,
       jigglerAvailable: available,
       // A switch that appears on but does nothing is the failure mode to design
@@ -588,7 +674,8 @@ class Runtime implements AppRuntime {
    *  - `jiggler`   → the interval boundary is committed to `work_interval` and
    *                  the successor interval is open (or none, if idle)
    *  - `paused`    → the open interval is closed
-   *  - `keepAwake` → the power assertion is created or released
+   *  - `keepAwake` → the power assertions are created or released, and the
+   *                  choice is saved. A refusal throws and changes nothing.
    *
    * Never fire-and-forget: the tray reads `liveStatus()` immediately afterwards.
    */
@@ -612,6 +699,13 @@ class Runtime implements AppRuntime {
         // Never a work signal: a toggle is not evidence that anyone is here.
         this.o.source.setKeepAwake(change.value);
         this.keepAwake = change.value;
+        this.keepAwakeRefused = false;
+        log.info(`keep-awake: turned ${change.value ? "on" : "off"} from the ${change.source}`);
+        try {
+          await this.o.keepAwakeStore?.write(change.value);
+        } catch (err) {
+          log.error("keep-awake: could not save the switch", err);
+        }
         break;
     }
     this.emit("toggles");
@@ -704,6 +798,8 @@ class Runtime implements AppRuntime {
     // does not deserve a sixth timer. `docs/IMPL_STORE_SYNC.md` §8.
     this.sync.pollSilence(atMs);
     this.applyStatus(status, atMs);
+    this.verifyKeepAwake();
+    void this.refreshPowerPolicy();
   }
 
   private applyStatus(status: NativeStatus, atMs: number): void {
@@ -750,6 +846,11 @@ class Runtime implements AppRuntime {
 
   async onSuspend(atMs: number): Promise<void> {
     void atMs;
+    this.logPowerState("sleep");
+    this.journal();
+  }
+
+  private journal(): void {
     // Sleep does NOT close the interval. The countdown simply does not run; on
     // resume the wall-clock comparison decides. ARCHITECTURE §3.4.
     this.write(() =>
@@ -758,6 +859,13 @@ class Runtime implements AppRuntime {
         this.state.open === null ? null : snapshotFromOpen(this.state.open, this.machineId),
       ),
     );
+  }
+
+  async onShutdown(atMs: number): Promise<void> {
+    void atMs;
+    this.logPowerState("shutdown announced");
+    this.journal();
+    await this.flushNow().catch(() => undefined);
   }
 
   async onResume(atMs: number, suspendedAtMs: number | null): Promise<void> {
@@ -773,15 +881,19 @@ class Runtime implements AppRuntime {
     // One signal, no special case: the reducer compares the wall clock against
     // the last real signal and either closes at that signal or re-arms.
     this.dispatch({ kind: "deadlineFired", atMs });
+    this.verifyKeepAwake();
   }
 
   onScreenLock(atMs: number): void {
     // Lock does NOT close the interval — it matches Slack. PRD §3.2. Journal only.
-    void this.onSuspend(atMs);
+    void atMs;
+    this.logPowerState("screen lock");
+    this.journal();
   }
 
   onScreenUnlock(atMs: number): void {
     this.dispatch({ kind: "deadlineFired", atMs });
+    this.verifyKeepAwake();
   }
 
   // ── reads ────────────────────────────────────────────────────────────────
@@ -1088,7 +1200,13 @@ class Runtime implements AppRuntime {
     // pull, watermark, fingerprint match, backup age, silence duration.
     const sync = this.sync.snapshot();
     const degraded = this.degraded();
+    const powerPolicy = (await this.o.powerPolicy?.().catch(() => null)) ?? null;
     return {
+      keepAwake: {
+        saved: this.o.keepAwakeStore?.read() ?? false,
+        policy: powerPolicy,
+        recentLog: this.o.keepAwakeLog?.() ?? [],
+      },
       generatedAtMs: nowMs,
       // "Nothing is known to be wrong", and an UNPROBED tap is not known to be
       // wrong. It used to require `tap.enabled`, which a `--doctor` process can

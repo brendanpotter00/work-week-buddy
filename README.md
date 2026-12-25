@@ -89,6 +89,8 @@ Nothing. No server to run, no Apple Developer account, no paid tier anywhere. Ro
 | Camera-in-use detection | none | Verified: no prompt, no camera light, nothing written to the permission log. |
 | Keep awake | none | — |
 
+Keep awake stays as you left it across restarts. It stops idle display and system sleep, not closing the lid, low battery sleep or an automatic logout, and the dashboard says so while it is on.
+
 ## Install
 
 [**`docs/BRINGUP.md`**](docs/BRINGUP.md) is the numbered, copy-pasteable version

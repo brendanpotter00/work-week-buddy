@@ -6,7 +6,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { MIN, T0, makeHarness, rows, type Harness } from "../../test/helpers/runtime";
+import { MIN, T0, fakeSettings, makeHarness, rows, type Harness } from "../../test/helpers/runtime";
+import { FakeSignalSource } from "../native";
 import { IDLE_TIMEOUT_MIN_RANGE } from "../shared/constants";
 import { countIntervals, readJournal } from "../store";
 import { NOT_CONFIGURED } from "./sync-seam";
@@ -477,6 +478,76 @@ describe("pause and keep-awake", () => {
     // Toggling it did not open an interval: a toggle is not evidence anyone is here.
     expect(h.runtime.liveStatus().state).toBe("idle");
     expect(countIntervals(h.db)).toBe(0);
+  });
+});
+
+// Intent: Keep awake holds every time it is on. The switch survives a restart,
+// stays true to what macOS holds, and says what can still win.
+describe("keep-awake holds, and says when it cannot", () => {
+  const on = { key: "keepAwake", value: true, source: "tray" } as const;
+
+  it("comes back on after a quit and relaunch, and an off switch stays off", async () => {
+    const settings = fakeSettings();
+    const first = await makeHarness({ settings });
+    await first.runtime.setToggle(on);
+    await first.runtime.stop("app_quit");
+    expect(first.source.keepAwake).toBe(false);
+    first.close();
+
+    h = await makeHarness({ settings });
+    expect(h.source.keepAwake).toBe(true);
+    expect(h.runtime.toggles().keepAwake).toBe(true);
+    await h.runtime.setToggle({ ...on, value: false });
+    await h.runtime.stop("app_quit");
+    h.close();
+
+    h = await makeHarness({ settings });
+    expect(h.source.keepAwake).toBe(false);
+  });
+
+  it("creates the assertion again when macOS no longer has it", async () => {
+    h = await makeHarness();
+    await h.runtime.setToggle(on);
+    h.source.keepAwake = false;
+    h.runtime.onWatchdogTick(h.source.probe(), Date.now());
+    expect(h.source.keepAwake).toBe(true);
+  });
+
+  it("a refused click throws, leaves the switch off and saves nothing", async () => {
+    const settings = fakeSettings();
+    h = await makeHarness({ settings });
+    h.source.refuseKeepAwake = true;
+    await expect(h.runtime.setToggle(on)).rejects.toThrow("IOPMAssertionCreateWithName");
+    expect(h.runtime.toggles().keepAwake).toBe(false);
+    expect(settings.get("keepAwake")).toBe(false);
+  });
+
+  it("a refused restore shows off, says why, and is retried until macOS agrees", async () => {
+    const settings = fakeSettings({ keepAwake: true });
+    const source = new FakeSignalSource();
+    source.refuseKeepAwake = true;
+    h = await makeHarness({ settings, source });
+    expect(h.runtime.toggles().keepAwake).toBe(false);
+    expect(h.runtime.toggles().keepAwakeNotes.join(" ")).toContain("macOS refused");
+    expect(settings.get("keepAwake")).toBe(true);
+
+    source.refuseKeepAwake = false;
+    h.runtime.onWatchdogTick(source.probe(), Date.now());
+    expect(h.runtime.toggles().keepAwake).toBe(true);
+    expect(source.keepAwake).toBe(true);
+  });
+
+  it("names the lid, the battery and any company rule only while on", async () => {
+    h = await makeHarness({
+      powerPolicy: { screenSaverIdleS: 600, autoLogoutS: 1800, managedScreenLock: true },
+    });
+    expect(h.runtime.toggles().keepAwakeNotes).toEqual([]);
+    await h.runtime.setToggle(on);
+    const notes = h.runtime.toggles().keepAwakeNotes.join(" ");
+    expect(notes).toContain("lid");
+    expect(notes).toContain("low battery");
+    expect(notes).toContain("logs you out after 30 idle minutes");
+    expect(notes).toContain("company rule");
   });
 });
 

@@ -83,7 +83,7 @@ Tray title showing hours this week; Jiggler, Keep-awake and Pause toggles; the p
 - (a) with the jiggler on and display sleep set to 1 minute, the display does **not** sleep for 10 minutes **and the cursor never moves one pixel**
 - (b) typing during that window is still recorded, and lands in an interval marked as jiggler-covered
 - (c) revoking Input Monitoring produces a loud degraded state, not a silent zero
-- (d) `pmset -g assertions` shows exactly one assertion while keep-awake is on, and none after
+- (d) `pmset -g assertions` shows one display and one system idle-sleep assertion while keep-awake is on, and neither after
 - (e) closing the dashboard window does not stop tracking or freeze the tray title
 
 ---

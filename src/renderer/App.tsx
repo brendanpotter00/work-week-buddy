@@ -569,6 +569,13 @@ export function App(): React.ReactElement {
             </label>
           </div>
         </section>
+        {toggles?.keepAwakeNotes?.length ? (
+          <ul data-slot="keep-awake-notes" className="mt-1.5 px-4 text-right text-xs text-muted-foreground">
+            {toggles.keepAwakeNotes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        ) : null}
 
         {/* `sm:`, not `lg:`. The dashboard's minWidth is 880px
             (`WINDOW_SIZE.dashboard`), which is BELOW Tailwind's lg breakpoint

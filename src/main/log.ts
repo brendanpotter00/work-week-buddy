@@ -18,7 +18,7 @@
  * immediately before something stops running, and an async write is a write
  * that never happens when the thing that stops running is the event loop.
  */
-import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /** Rotated at a megabyte, one generation kept. A log nobody can open is not one. */
@@ -53,6 +53,19 @@ export function logToDirectory(dir: string): string | null {
 /** Test seam, and the honest answer to "where is the log". */
 export function logFilePath(): string | null {
   return sink;
+}
+
+/** The newest lines containing `marker`, oldest first. Empty when there is no log. */
+export function recentLogLines(marker: string, limit: number): string[] {
+  if (sink === null) return [];
+  try {
+    return readFileSync(sink, "utf8")
+      .split("\n")
+      .filter((line) => line.includes(marker))
+      .slice(-limit);
+  } catch {
+    return [];
+  }
 }
 
 function rotateIfHuge(path: string): void {

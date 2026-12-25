@@ -409,6 +409,10 @@ const IOPMAssertionCreateWithName = fn<(
 const IOPMAssertionRelease = fn<(id: number) => number>(IOKIT,
   'int32_t IOPMAssertionRelease(uint32_t AssertionID)');
 
+// CFDictionaryRef IOPMAssertionCopyProperties(IOPMAssertionID) — NULL once gone.
+const IOPMAssertionCopyProperties = fn<(id: number) => bigint | null>(IOKIT,
+  'void *IOPMAssertionCopyProperties(uint32_t AssertionID)');
+
 // ═══ libSystem ═══════════════════════════════════════════════════════════════
 
 // uint64_t mach_absolute_time(void)
@@ -959,16 +963,46 @@ export function levelEdge(
 ## 10. Keep awake
 
 ```ts
-let assertionId: number | null = null;
+/**
+ * The switch holds BOTH. A display assertion keeps the Mac awake only while the
+ * display is lit: powerd drops its own "Prevent sleep while display is on" the
+ * moment the display goes off (hot corner, `pmset displaysleepnow`), and the
+ * system then idle-sleeps with the switch still on.
+ */
+const KEEP_AWAKE_TYPES = ["PreventUserIdleDisplaySleep", "PreventUserIdleSystemSleep"] as const;
+
+/** The switch's assertions, by type. Nothing but `setKeepAwake` may touch these. */
+const keepAwakeIds = new Map<(typeof KEEP_AWAKE_TYPES)[number], number>();
+
+function createAssertion(assertionType: string, assertionName: string): number {
+  const type = cfString(assertionType);
+  const name = cfString(assertionName);
+  const out: [number | null] = [null];
+  const rc = IOPMAssertionCreateWithName(type, kIOPMAssertionLevelOn, name, out);
+  CFRelease(type);
+  CFRelease(name);
+  if (rc !== 0 || out[0] === null) {
+    throw new Error(`native: IOPMAssertionCreateWithName rc=${rc}`);
+  }
+  return out[0];
+}
+
+/** Asks macOS, not our own variable: an id we kept can name nothing. */
+function assertionExists(id: number): boolean {
+  const properties = IOPMAssertionCopyProperties(id);
+  if (!properties) return false;
+  CFRelease(properties);
+  return true;
+}
+
+function releaseAssertion(id: number): void {
+  const rc = IOPMAssertionRelease(id);
+  if (rc !== 0) counters.lastCallbackError = `IOPMAssertionRelease rc=${rc}`;
+}
 
 /**
- * Exactly ONE assertion, type PreventUserIdleDisplaySleep.
- *
- * MACOS.md §5 names both PreventUserIdleSystemSleep and
- * PreventUserIdleDisplaySleep, and its own measurement shows `pmset -g
- * assertions` count 1 — because preventing idle display sleep already prevents
- * idle system sleep. M5 gate (d) requires exactly one assertion while on and
- * none after, so one is what we create. Do not "complete" this with a second.
+ * On, this also replaces any assertion macOS no longer has, so calling it again
+ * is how a lost one is recovered. It throws when macOS refuses, holding nothing.
  *
  * Held in-process and released by the kernel on process death. Never
  * spawn("/usr/bin/caffeinate"): that orphans a child which outlives the app.
@@ -976,25 +1010,31 @@ let assertionId: number | null = null;
  * Toggling keep-awake is NEVER a work signal. This function emits nothing.
  */
 export function setKeepAwake(on: boolean): void {
-  if (on) {
-    if (assertionId !== null) return;
-    const type = cfString('PreventUserIdleDisplaySleep');
-    const name = cfString('Work Week Buddy keep-awake');
-    const out: [number | null] = [null];
-    const rc = IOPMAssertionCreateWithName(type, kIOPMAssertionLevelOn, name, out);
-    CFRelease(type); CFRelease(name);
-    if (rc !== 0 || out[0] === null) throw new Error(`native: IOPMAssertionCreateWithName rc=${rc}`);
-    assertionId = out[0];
-  } else {
-    if (assertionId === null) return;
-    const id = assertionId;
-    assertionId = null;                       // clear first: a failed release must not strand the toggle
-    const rc = IOPMAssertionRelease(id);
-    if (rc !== 0) counters.lastCallbackError = `IOPMAssertionRelease rc=${rc}`;
+  if (!on) {
+    const ids = [...keepAwakeIds.values()];
+    keepAwakeIds.clear(); // clear first: a failed release must not strand the toggle
+    ids.forEach(releaseAssertion);
+    return;
+  }
+  try {
+    for (const type of KEEP_AWAKE_TYPES) {
+      const id = keepAwakeIds.get(type);
+      if (id !== undefined && assertionExists(id)) continue;
+      keepAwakeIds.set(type, createAssertion(type, "Work Week Buddy keep-awake"));
+    }
+  } catch (err) {
+    setKeepAwake(false);
+    throw err;
   }
 }
 
-export function keepAwakeActive(): boolean { return assertionId !== null; }
+/** True only while macOS still has every one of the switch's assertions. */
+export function keepAwakeActive(): boolean {
+  return (
+    keepAwakeIds.size === KEEP_AWAKE_TYPES.length &&
+    [...keepAwakeIds.values()].every(assertionExists)
+  );
+}
 ```
 
 ---
@@ -1178,8 +1218,10 @@ export async function selfTest(): Promise<SelfTestReport> {
   add('CGEventTapIsEnabled', isTapEnabled(), '');
   add('anyCameraInUse callable', typeof anyCameraInUse() === 'boolean', '');
   add('anyMicInUse callable', typeof anyMicInUse() === 'boolean', '');
-  setKeepAwake(true); const held = keepAwakeActive(); setKeepAwake(false);
-  add('power assertion create+release', held && !keepAwakeActive(), '');
+  // A throwaway assertion, never the switch's: this runs on every jiggler switch-on.
+  const probe = createAssertion('PreventUserIdleDisplaySleep', 'Work Week Buddy self-test');
+  const held = assertionExists(probe); releaseAssertion(probe);
+  add('power assertion create+release', held && !assertionExists(probe), '');
   add('number contract violations === 0', numberContractViolations === 0, String(numberContractViolations));
 
   return { ok: checks.every((c) => c.ok), checks };
@@ -1263,8 +1305,13 @@ export interface SignalSource {
   restart(): NativeStatus;
   /** Post one stamped null event. False (and nothing posted) without Accessibility. */
   jiggle(): boolean;
-  /** One power assertion, or release it. Idempotent. Never a work signal. */
+  /**
+   * Hold the keep-awake assertions, or release them. Idempotent, and on again
+   * replaces any that macOS lost. Throws on a refusal. Never a work signal.
+   */
   setKeepAwake(on: boolean): void;
+  /** Whether macOS still has them. */
+  keepAwakeActive(): boolean;
   permissions(): Permissions;
   requestPermissions(opts: { prompt: boolean }): Permissions;
   selfTest(): Promise<SelfTestReport>;
@@ -1332,6 +1379,7 @@ export class MacSignalSource implements SignalSource {
   restart(): NativeStatus { native.restartTap(this.sink); return this.probe(); }
   jiggle(): boolean { return native.postJiggle(); }
   setKeepAwake(on: boolean): void { native.setKeepAwake(on); }
+  keepAwakeActive(): boolean { return native.keepAwakeActive(); }
   permissions(): Permissions { return native.permissions(); }
   requestPermissions(o: { prompt: boolean }): Permissions { return native.requestPermissions(o); }
   selfTest(): Promise<SelfTestReport> { return native.selfTest(); }
@@ -1400,6 +1448,7 @@ export class FakeSignalSource implements SignalSource {
     return true;                                                       // and NO signal is emitted
   }
   setKeepAwake(on: boolean): void { this.keepAwake = on; }
+  keepAwakeActive(): boolean { return this.keepAwake; }
   permissions(): Permissions { return this.perms; }
   requestPermissions(): Permissions { return this.perms; }
   async selfTest(): Promise<SelfTestReport> {

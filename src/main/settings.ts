@@ -19,6 +19,8 @@ export interface MainSettings {
   /** '#FFFFFF' | '#191919' — mirrored from the renderer so main can paint first. */
   windowBackground: string;
   onboardingDismissed: boolean;
+  /** The Keep awake switch as the owner last set it. Only a click changes it. */
+  keepAwake: boolean;
   heatmapThresholdsH: [number, number, number];
   minIntervalS: number;
   countJigglerTime: 0 | 1;
@@ -67,6 +69,7 @@ export const SETTINGS_DEFAULTS: MainSettings = {
   jigglerPausePrompt: "ask",
   windowBackground: "#FFFFFF",
   onboardingDismissed: false,
+  keepAwake: false,
   heatmapThresholdsH: [...DEFAULTS.heatmapThresholdsH] as [number, number, number],
   minIntervalS: DEFAULTS.minIntervalMs / 1000,
   countJigglerTime: DEFAULTS.countJigglerTime ? 1 : 0,

@@ -170,19 +170,24 @@ describe("power events", () => {
     expect(h.runtime.liveStatus().openedAtMs).toBe(T0);
   });
 
-  it("shutdown stops the runtime and then exits", async () => {
+  // Intent: a cancelled shutdown keeps both tracking and Keep awake. macOS only
+  // announces a shutdown, so the process has to come through intact.
+  it("a shutdown that is cancelled leaves tracking and Keep awake running", async () => {
     h = await makeHarness();
+    await h.runtime.setToggle({ key: "keepAwake", value: true, source: "tray" });
     const pm = new Emitter();
-    let exited = 0;
     wirePowerMonitor({
       powerMonitor: pm as unknown as Pick<PowerMonitor, "on">,
       runtime: h.runtime,
       tray: null,
-      onShutdown: () => exited++,
     });
     pm.fire("shutdown");
     await vi.advanceTimersByTimeAsync(0);
-    expect(exited).toBe(1);
+
+    expect(h.source.keepAwake).toBe(true);
+    expect(h.runtime.toggles().keepAwake).toBe(true);
+    h.source.key(Date.now());
+    expect(h.runtime.liveStatus().state).toBe("working");
   });
 });
 
