@@ -756,6 +756,14 @@ describe("the settings window after the safety-check card was removed", () => {
     expect([...INVOKE_CHANNELS]).not.toContain("wwb:doctor:selftest");
   });
 
+  // Intent: the doctor report says the tap is missing when macOS lists none.
+  it("says in About that the event tap is missing", async () => {
+    const tap = { ...doctorReport().tap, created: false, enabled: false, grantedMaskHex: "-" };
+    mount({ doctor: { tap } });
+    const row = (await screen.findByText("Event tap")).closest('[data-slot="read-row"]');
+    await waitFor(() => expect(row?.textContent).toContain("missing"));
+  });
+
   it("renders clean when the doctor reports a FAILED self-test", async () => {
     // The failure is surfaced by main through `degraded`, not by this window.
     // What matters here is that a failed report is not something the settings

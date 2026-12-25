@@ -83,7 +83,7 @@ import { createDeadline, type Deadline } from "./deadline";
 import { log } from "./log";
 import { unconfiguredSync, type SyncSeam } from "./sync-seam";
 import { buildMetrics, buildWeekView } from "./metrics";
-import { PermissionTracker } from "./onboarding";
+import { PermissionTracker, hasBits } from "./onboarding";
 
 /** The only push source in the app. The tray and the IPC fan-out both subscribe. */
 export type RuntimeChange =
@@ -270,11 +270,6 @@ export interface RuntimeOptions {
 
 const KEY_BITS = (1 << 10) | (1 << 11);
 const FLAGS_CHANGED_BIT = 1 << 12;
-
-export function maskHasBits(hex: string, bits: number): boolean {
-  const mask = BigInt(hex);
-  return (mask & BigInt(bits)) === BigInt(bits);
-}
 
 class Runtime implements AppRuntime {
   readonly machineId: string;
@@ -1133,10 +1128,12 @@ class Runtime implements AppRuntime {
     const hex = s?.grantedMask ?? "-";
     return {
       created: s?.tapInstalled ?? false,
-      enabled: s?.tapEnabled ?? false,
+      // `tapDown` too, for the reason `degraded()` gives: the status is up to
+      // five minutes old, and would call a tap that just died alive.
+      enabled: !this.tapDown && (s?.tapEnabled ?? false),
       grantedMaskHex: hex,
-      keyboardBitsPresent: probed && maskHasBits(hex, KEY_BITS),
-      flagsChangedBitPresent: probed && maskHasBits(hex, FLAGS_CHANGED_BIT),
+      keyboardBitsPresent: hasBits(hex, KEY_BITS),
+      flagsChangedBitPresent: hasBits(hex, FLAGS_CHANGED_BIT),
       probed,
       runLoopModes: ["default", "common"],
       eventsSinceLaunch: s?.counters.realEvents ?? 0,

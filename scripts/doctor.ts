@@ -172,7 +172,12 @@ function tapAlive(r: DoctorReport, nowMs: number): Invariant {
     };
   }
   if (!t.created) {
-    return { id: "tap", label: "Event tap", level: "fail", detail: "not created" };
+    return {
+      id: "tap",
+      label: "Event tap",
+      level: "fail",
+      detail: "MISSING — macOS lists no event tap for the app; nothing is being recorded",
+    };
   }
   if (!t.enabled) {
     return {
@@ -223,6 +228,16 @@ function grantedMask(r: DoctorReport): Invariant {
       label: "Granted mask",
       level: "warn",
       detail: "not probed in this process — run the app itself, or --selftest",
+    };
+  }
+  // Before the relaunch verdict, which blames a permission: with no tap there is
+  // no mask to be missing anything, and the line above already names the fault.
+  if (!r.tap.created) {
+    return {
+      id: "granted-mask",
+      label: "Granted mask",
+      level: "warn",
+      detail: "could not be read — there is no event tap to read it from",
     };
   }
   // MACOS.md §6: the preflights are not trusted. The mask read back off the

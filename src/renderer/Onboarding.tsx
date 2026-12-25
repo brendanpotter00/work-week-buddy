@@ -40,6 +40,7 @@ import * as React from "react";
 import { Check, ExternalLink, KeyRound, MousePointer2, RotateCw } from "lucide-react";
 
 import { AlertBanner } from "@/renderer/components/alert-banner";
+import { SwitchRefusedBanner } from "@/renderer/components/switch-refused-banner";
 import { TitleBar } from "@/renderer/components/title-bar";
 import { Badge } from "@/renderer/components/ui/badge";
 import { Button } from "@/renderer/components/ui/button";
@@ -180,6 +181,8 @@ export function Onboarding(): React.ReactElement {
             onAction={() => run(ipc.refreshPermissions())}
           />
         ) : null}
+
+        <SwitchRefusedBanner toggles={toggles} />
 
         {snapshot?.relaunchRequired ? (
           /* The button sits BESIDE the text, not under it. Stacked it cost ~45 px

@@ -39,6 +39,8 @@ export class FakeSignalSource implements SignalSource {
   cameraDeviceCount = 2;
   micOn = false;
   tapEnabled = true;
+  /** macOS lists no event tap for the app, though `start()` succeeded. */
+  tapMissing = false;
   keyboardBits = true;
   perms: Permissions = {
     listenEvent: true,
@@ -86,10 +88,10 @@ export class FakeSignalSource implements SignalSource {
     this.mic = m.next;
     if (m.signal) this.sink(m.signal);
     return {
-      tapInstalled: this.started,
-      tapEnabled: this.started && this.tapEnabled,
-      keyboardBitsGranted: this.keyboardBits,
-      grantedMask: this.keyboardBits ? "0xfc01cfe" : "0xfc000fe",
+      tapInstalled: this.started && !this.tapMissing,
+      tapEnabled: this.tapAlive(),
+      keyboardBitsGranted: this.keyboardBits && !this.tapMissing,
+      grantedMask: this.tapMissing ? "-" : this.keyboardBits ? "0xfc01cfe" : "0xfc000fe",
       cameraInUse: this.cameraOn,
       cameraDeviceCount: this.cameraDeviceCount,
       micInUse: this.micOn,
@@ -122,7 +124,7 @@ export class FakeSignalSource implements SignalSource {
   }
 
   tapAlive(): boolean {
-    return this.started && this.tapEnabled;
+    return this.started && this.tapEnabled && !this.tapMissing;
   }
 
   /**
@@ -134,21 +136,23 @@ export class FakeSignalSource implements SignalSource {
   reviveTap(): TapRevival {
     this.reviveCalls++;
     if (!this.started) return { outcome: "dead", detail: "source not started" };
-    if (this.tapEnabled) return { outcome: "healthy", detail: "" };
+    if (this.tapAlive()) return { outcome: "healthy", detail: "" };
     if (this.tapUnrecoverable) return { outcome: "dead", detail: "fake: unrecoverable" };
     this.reEnables++;
-    if (!this.reviveRefusesEnable) {
+    if (!this.reviveRefusesEnable && !this.tapMissing) {
       this.tapEnabled = true;
       return { outcome: "reenabled", detail: "fake: re-enable took" };
     }
     this.restarts++;
     this.tapEnabled = true;
+    this.tapMissing = false;
     return { outcome: "rebuilt", detail: "fake: rebuilt" };
   }
 
   restart(): NativeStatus {
     this.restarts++;
     this.tapEnabled = true;
+    this.tapMissing = false;
     return this.probe();
   }
 

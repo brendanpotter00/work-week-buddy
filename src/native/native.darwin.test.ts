@@ -85,6 +85,18 @@ describe.skipIf(process.platform !== "darwin")("native.ts declarations, on macOS
     expect(keyboardBitsGranted()).toBe(false);
   });
 
+  // Bug: the status said "installed" from its own flag, so the doctor could not
+  // tell a missing tap from a live one.
+  it("does not call the tap installed when macOS lists none", async () => {
+    const { MacSignalSource } = await import("./mac-source");
+    const source = new MacSignalSource();
+    // What a failed rebuild leaves behind: started, with nothing installed.
+    Object.assign(source, { started: true });
+    const status = source.probe();
+    expect(status.grantedMask).toBe("-");
+    expect(status.tapInstalled).toBe(false);
+  });
+
   // Bug: turning the jiggler on released Keep awake while its switch still
   // showed on. Asked of `pmset`, not of our own variable, which is why
   // this file used to stay green through it.

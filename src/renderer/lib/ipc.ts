@@ -47,6 +47,7 @@ import {
   type SyncConfigState,
   type SyncTestResult,
   type ToggleChange,
+  type ToggleKey,
   type Toggles,
   type UiSettings,
   type WeekView,
@@ -286,28 +287,44 @@ export function useCloudSetupProgress(): [
   return [progress, setProgress];
 }
 
+/** The toggles a window draws a switch for. Pausing is in the menu bar only. */
+export type SwitchKey = Exclude<ToggleKey, "paused">;
+
+/** A switch the owner pressed and main turned down. */
+export interface RefusedSwitch {
+  key: SwitchKey;
+  /** What it was being switched to. */
+  value: boolean;
+  message: string;
+}
+
 export interface TogglesQuery extends Query<Toggles> {
-  setToggle: (key: ToggleChange["key"], value: boolean) => void;
+  setToggle: (key: SwitchKey, value: boolean) => void;
+  /**
+   * Kept apart from `error`: that is a failed READ, and every window puts it
+   * under a heading that says so.
+   */
+  refused: RefusedSwitch | null;
 }
 
 export function useToggles(): TogglesQuery {
   const q = useSnapshot<Toggles>(() => ipc.toggles(), "wwb:push:toggles", []);
   const [local, setLocal] = React.useState<Toggles | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [refused, setRefused] = React.useState<RefusedSwitch | null>(null);
 
   // Optimistic, then authoritative: `setToggle` resolves only once the interval
   // boundary is durable (AGENTS.md: toggling the jiggler closes one interval and
   // opens another), so the resolved value is the truth and replaces the guess.
   const setToggle = React.useCallback(
-    (key: ToggleChange["key"], value: boolean) => {
+    (key: SwitchKey, value: boolean) => {
       setLocal((t) => (t ? { ...t, [key]: value } : t));
       ipc.setToggle({ key, value, source: "dashboard" }).then(
         (t) => {
           setLocal(t);
-          setError(null);
+          setRefused(null);
         },
         (e: unknown) => {
-          setError(messageOf(e));
+          setRefused({ key, value, message: messageOf(e) });
           // The guess was wrong; a switch left on would claim what did not happen.
           void ipc.toggles().then(setLocal, () => undefined);
         },
@@ -316,9 +333,14 @@ export function useToggles(): TogglesQuery {
     [],
   );
 
-  React.useEffect(() => setLocal(q.data), [q.data]);
+  React.useEffect(() => {
+    setLocal(q.data);
+    // The menu bar can carry out what was refused here, and the refusal must not
+    // stay up beside a switch that now shows it done.
+    setRefused((r) => (r !== null && q.data?.[r.key] === r.value ? null : r));
+  }, [q.data]);
 
-  return { data: local ?? q.data, error: error ?? q.error, reload: q.reload, setToggle };
+  return { data: local ?? q.data, error: q.error, reload: q.reload, setToggle, refused };
 }
 
 /**

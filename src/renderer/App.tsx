@@ -44,6 +44,7 @@ import { AlertBanner } from "@/renderer/components/alert-banner";
 import { DeviceName } from "@/renderer/components/device-name";
 import { LastSignal } from "@/renderer/components/last-signal";
 import { LiveStopwatch } from "@/renderer/components/live-stopwatch";
+import { SwitchRefusedBanner } from "@/renderer/components/switch-refused-banner";
 import { SyncNow } from "@/renderer/components/sync-now";
 import { TitleBar } from "@/renderer/components/title-bar";
 import { WeekStrip } from "@/renderer/components/week-strip";
@@ -482,6 +483,8 @@ export function App(): React.ReactElement {
             onAction={retry}
           />
         ) : null}
+
+        <SwitchRefusedBanner toggles={togglesQ} />
 
         {degraded.length > 0 ? (
           <AlertBanner
