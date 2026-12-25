@@ -187,7 +187,8 @@ when a grant mysteriously fails to transfer.
 **If it stops at `0. Preconditions`**, go back to step 5.
 
 **On a first install, the self-test cannot give a verdict yet.** The app has no
-permissions until step 8, so the checks that need them are marked `?` and
+permissions until step 8, and creating the event tap would use up the one prompt
+it gets there. So the tap and the jiggle are marked `?` and
 `COULD NOT BE MEASURED`, and the install carries on. Get the verdict in step 9.
 
 **If it stops at `5. Self-test (hard gate)`**, do not work around it. Read the

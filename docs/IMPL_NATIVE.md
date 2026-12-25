@@ -1142,7 +1142,7 @@ Partial survival is what a denial looks like. Measured on macOS 26.5.1, for a pr
 
 ### The self-test
 
-Runs at boot in the packaged app and as the hard gate in `install.sh` (`--selftest`). It exercises every declaration that is safe to call and asserts the five things that fail silently.
+Runs at boot in the packaged app and as the hard gate in `install.sh` (`--selftest`). It exercises every declaration that is safe to call and asserts the five things that fail silently. The one exception is `--selftest` on an app macOS has never asked about: it runs only `abiChecks()` and `harmlessChecks()`, because `CGEventTapCreate` and `AXIsProcessTrusted` would use up the app's one prompt.
 
 ```ts
 export interface SelfTestCheck { name: string; ok: boolean; detail: string }

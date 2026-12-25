@@ -680,8 +680,11 @@ node pin → npm ci → package → codesign → stop the LaunchAgent → replac
   JSON report, and no report within `--selftest-timeout` (60 s) stops the
   install.
 - A check with nothing to judge because the app lacks a permission reports
-  `COULD NOT BE MEASURED`, not a failure: on a first install the app has neither
-  yet. A wrong answer still fails, whatever is granted.
+  `COULD NOT BE MEASURED`, not a failure. A wrong answer still fails, whatever is
+  granted.
+- On a first install macOS has not asked about the app yet. The self-test then
+  creates no event tap, because that spends the prompt the app's first launch
+  needs, and reports the tap and the jiggle as `COULD NOT BE MEASURED`.
 - `doctor` is deliberately **not** a gate. On a first install the permissions
   have not been granted yet, so it is red by construction at that point;
   aborting on it would mean launch-at-login is never installed on precisely the
