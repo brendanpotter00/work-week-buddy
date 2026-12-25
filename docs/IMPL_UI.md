@@ -2530,7 +2530,7 @@ Line numbers refer to `design/App.reference.tsx` as committed.
 | 58–60 | **Keep** `chartConfig` verbatim | |
 | 62–72 | **Change** `StatCard` props: `value: string` → `value: string \| null`, add `warn?: boolean` | PRD §4 empty state: every card renders at full size with `—` |
 | 79–81 | **Change** the value span to render `—` when `value === null`, and append a `⚠︎` when `warn` | §4.5 — a wrong number never renders bare |
-| 93–116 | **Keep** `ThemeToggle` verbatim | |
+| 93–116 | **Replace** the `ThemeToggle` dropdown with one button that sets the opposite of `useResolvedTheme()` | the owner wants one click: light or dark. `system` stays the default until then |
 | 118–120 | **Replace** both `useState` calls with `useToggles()` | the jiggler is off by default and lives in main; `useState(true)` in the reference is a mockup convenience, not the product |
 | 122–124 | **Keep** the outer layout verbatim | |
 | 126 | **Add** `className="… [-webkit-app-region:drag]"` to `<header>` | `titleBarStyle: "hiddenInset"` leaves no draggable chrome |
